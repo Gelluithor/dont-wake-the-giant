@@ -1,0 +1,21 @@
+{
+  "name": "dont-wake-the-giant",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tiny thieves rob an enormous sleeping giant. A co-op incremental heist for 1-4 players.",
+  "scripts": {
+    "dev": "vite --port 5180",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "playwright": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

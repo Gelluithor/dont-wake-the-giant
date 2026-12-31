@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Don't Wake the Giant</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23fff4d6'/><circle cx='16' cy='16' r='8' fill='%23d9822b'/><circle cx='16' cy='16' r='4'/></svg>" />
+<link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="vignette"></div>
+<div id="hud">
+  <div id="top">
+    <div id="clock">3:00</div>
+    <div id="noise"><svg id="lid" viewBox="0 0 64 40"><path id="lidShape" /><circle id="iris" cx="32" cy="20" r="9" /><circle id="pupil" cx="32" cy="20" r="4" /></svg><div id="bar"><i id="fill"></i></div></div>
+    <div id="coins">0</div>
+  </div>
+  <div id="shout"></div>
+  <div id="note"></div>
+  <div id="prompt"></div>
+  <div id="bag"></div>
+  <div id="help"><b>WASD</b> move and climb · <b>Shift</b> run · <b>C</b> sneak · <b>Space</b> jump · <b>E</b> steal · <b>Click</b> to look around</div>
+</div>
+<div id="results" hidden></div>
+<div id="pause" hidden>
+  <div class="card">
+    <h2>Paused</h2>
+    <label>Volume <input id="sVol" type="range" min="0" max="1" step="0.05" /></label>
+    <label>Look sensitivity <input id="sSens" type="range" min="0.2" max="3" step="0.1" /></label>
+    <label>Camera shake <input id="sShake" type="checkbox" /></label>
+    <button id="resume">Resume</button>
+    <button id="restart" class="quiet">Restart round</button>
+  </div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
