@@ -8,8 +8,10 @@ export interface Save {
   v: number; coins: number; giant: number; levels: Levels; rounds: number; crowns: number; finale: boolean;
   curios: number[]; best: { night: number; endless: number; daily: { day: number; score: number } };
   last: number; color: number; told: string[];
+  /** Last night's card; sacks since the last jackpot. */
+  card: string; pity: number;
 }
-export const fresh = (): Save => ({ v: VERSION, coins: 0, giant: 1, levels: {}, rounds: 0, crowns: 0, finale: false, curios: [], best: { night: 0, endless: 0, daily: { day: 0, score: 0 } }, last: 0, color: 0, told: [] });
+export const fresh = (): Save => ({ v: VERSION, coins: 0, giant: 1, levels: {}, rounds: 0, crowns: 0, finale: false, curios: [], best: { night: 0, endless: 0, daily: { day: 0, score: 0 } }, last: 0, color: 0, told: [], card: "", pity: 0 });
 
 export class NewerSave extends Error {}
 /** Turns whatever was stored into a save that cannot break the game, or null when there is nothing usable. */
@@ -25,6 +27,7 @@ export function clean(raw: unknown): Save | null {
   s.best = { night: num(r.best?.night, 0, 1e18, 0), endless: num(r.best?.endless, 0, 1e18, 0), daily: { day: num(r.best?.daily?.day, 0, 1e7, 0), score: num(r.best?.daily?.score, 0, 1e18, 0) } };
   s.last = num(r.last, 0, 1e14, 0); s.color = Math.floor(num(r.color, 0, 5, 0));
   if (Array.isArray(r.told)) s.told = r.told.filter((t) => typeof t === "string").slice(0, 60);
+  if (typeof r.card === "string") s.card = r.card.slice(0, 20); s.pity = Math.floor(num(r.pity, 0, 1000, 0));
   return s;
 }
 const worth = (s: Save) => (s.crowns + +s.finale) * 1e9 + Object.values(s.levels).reduce((a, b) => a + b, 0) * 1e5 + s.rounds;

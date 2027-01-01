@@ -1,5 +1,6 @@
 // Co-op on patch: this runs as the room's game server and is the only one who decides.
 // Pages send where their thief is and what they want; everybody draws what comes back.
+import { CARD, dailyCard, suits } from "./cards.ts";
 import { EYE } from "./config.ts";
 import { perksOf, DAILY_LEVELS } from "./perks.ts";
 import { act, createWorld, dailyOf, enter, leave, step } from "./rules.ts";
@@ -30,12 +31,12 @@ export function unpack(b: Uint8Array): Packet | null {
 export interface Seat { levels: Levels; giant: number; crowns: number; curios: number[]; look: number }
 interface Memory {
   world: World | null; seats: Record<string, Seat>; reports: Record<string, Report>; seen: Record<string, number>;
-  phase: "lobby" | "play" | "shop"; giant: number; mode: Mode; round: number; ticks: number; starts: number; dirty: boolean; recorded: boolean;
+  phase: "lobby" | "play" | "shop"; giant: number; mode: Mode; round: number; ticks: number; starts: number; dirty: boolean; recorded: boolean; card: string; pity: number;
 }
 export type ToServer =
   | { t: "hello"; seat: Seat }
   | { t: "act"; a: Act }
-  | { t: "start"; giant: number; mode: Mode }
+  | { t: "start"; giant: number; mode: Mode; card?: string; pity?: number }
   | { t: "emote"; n: number };
 /** What changes all the time. Loot only goes along when something about it changed. */
 export interface Snap { t: "s"; w: Partial<World>; pry: [number, number][]; loot?: World["loot"] }
@@ -54,7 +55,7 @@ export interface RoomLike {
 }
 const mem = (r: RoomLike) => {
   const m = r.memory as unknown as Memory;
-  if (!m.seats) Object.assign(m, { world: null, seats: {}, reports: {}, seen: {}, phase: "lobby", giant: 0, mode: "night", round: 0, ticks: 0, starts: 0, dirty: false, recorded: false });
+  if (!m.seats) Object.assign(m, { world: null, seats: {}, reports: {}, seen: {}, phase: "lobby", giant: 0, mode: "night", round: 0, ticks: 0, starts: 0, dirty: false, recorded: false, card: "", pity: 0 });
   return m;
 };
 /** Nobody gets levels for giants they have not reached. */
@@ -74,7 +75,9 @@ function begin(r: RoomLike, m: Memory) {
   if (m.mode === "daily") m.giant = daily.giant;
   for (const p of r.players) if (m.seats[p.id]) perks[p.id] = gear(m, p.id);
   const owned = new Set(host.curios);
+  const card = m.mode === "daily" ? dailyCard(daily.day) : m.card;
   m.world = createWorld({
+    extras: true, card, pity: m.pity, suited: CARD[card] ? suits(CARD[card], m.mode === "daily" ? DAILY_LEVELS : host.levels) : 0,
     mode: m.mode, giant: m.giant, seed: m.mode === "daily" ? daily.seed : Math.floor(r.now() % 2147483647), perks,
     crown: Object.values(m.seats).some((s) => s.crowns <= m.giant && giantLevels(s.levels, m.giant + 1) >= ECONOMY.crownLevels),
     curios: CURIOS.map((c, i) => (c.giant === m.giant + 1 && !owned.has(i) ? i : -1)).filter((i) => i >= 0),
@@ -116,6 +119,7 @@ export const server = {
       const top = m.seats[p.id].giant;
       m.giant = Math.max(0, Math.min(top - 1, Math.floor(Number(msg.giant) || 0)));
       m.mode = msg.mode === "daily" || msg.mode === "endless" ? msg.mode : "night";
+      m.card = typeof msg.card === "string" && CARD[msg.card] ? msg.card : ""; m.pity = Math.max(0, Math.min(1000, Math.floor(Number(msg.pity) || 0)));
       // Alone there is nobody to wait for.
       if (r.players.length < 2) begin(r, m); else { m.starts = r.now() + 3000; lobby(r, m); }
     } else if (msg.t === "emote") r.send({ t: "emote", id: p.id, n: Math.max(0, Math.min(5, Math.floor(Number(msg.n) || 0))) } satisfies FromServer);

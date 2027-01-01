@@ -31,7 +31,9 @@ let sparkle = 0;
 export const posOf = (id: number) => pieces[id].pos;
 
 /** The crown sits on his head until somebody lifts it. */
-let hat: THREE.Group | null = null, hatOf = -1;
+let hat: THREE.Group | null = null, hatOf = -1, hopT = 9;
+/** Everything on him jumps when he hiccups. */
+export const hop = () => { hopT = 0; };
 function crownOn(g: number, show: boolean) {
   if (hatOf !== g) { if (hat) scrap(hat); hat = fuse(crownMesh(g)); hatOf = g; head.add(hat); headToWorld(1, 7.2, -0.6, hat.position); hat.quaternion.copy(eyes[0].g.quaternion); hat.rotateZ(-0.16); hat.scale.setScalar(1.25); hat.userData.rest = hat.position.clone(); }
   hat!.visible = show; hat!.position.copy(hat!.userData.rest);
@@ -59,7 +61,7 @@ export function throwLoot(ids: number[], from: number[], to: number[], secs: num
 /** Where a thief holds something big, by id. */
 export type Hands = (id: string) => THREE.Vector3 | null;
 export function drawLoot(w: World, dt: number, t: number, hands: Hands, hide: boolean) {
-  const big = new Map<string, number>();
+  const big = new Map<string, number>(); hopT += dt; const up = hopT < 0.7 ? Math.sin((hopT / 0.7) * Math.PI) * 1.6 : 0;
   w.loot.forEach((l, i) => {
     const p = pieces[i], s = spots[i];
     model(w, l);
@@ -80,12 +82,23 @@ export function drawLoot(w: World, dt: number, t: number, hands: Hands, hide: bo
     } else if (there) {
       p.obj.quaternion.setFromUnitVectors(UP, p.normal); p.obj.rotateY(i * 2.4);
       const pry = LOOT[l.type].pry ? l.pry / LOOT[l.type].pry : 0, curio = l.type === "curio";
-      p.obj.position.copy(p.pos).addScaledVector(p.normal, 0.05 + pry * 0.5 + (curio ? 0.15 + Math.sin(t * 2 + i) * 0.1 : 0)); p.obj.scale.setScalar(curio ? 1.25 : 1); if (curio) p.obj.rotateY(t);
+      p.obj.position.copy(p.pos).addScaledVector(p.normal, 0.05 + pry * 0.5 + (curio ? 0.15 + Math.sin(t * 2 + i) * 0.1 : 0)); if (!s.fixed) p.obj.position.y += up; if (l.type === "sack") p.obj.rotateZ(Math.sin(t * 3) * 0.12 + (Math.sin(t * 0.9) > 0.9 ? Math.sin(t * 40) * 0.12 : 0)); p.obj.scale.setScalar(curio ? 1.25 : 1); if (curio) p.obj.rotateY(t);
       if (pry) p.obj.rotateZ(Math.sin(t * 40) * 0.05);
       p.pillar.position.copy(p.pos); p.star.position.copy(p.pos).addScaledVector(p.normal, 0.6);
       const tw = Math.max(0, Math.sin(t * 2.3 + i * 1.7)); p.star.scale.setScalar(l.gold ? 1.6 + tw * 1.4 : tw * (0.5 + sparkle * 0.06)); (p.star.material as THREE.SpriteMaterial).depthTest = !(l.gold && sparkle >= 10);
     }
   });
+}
+
+// ---------- the dream cookie ----------
+const cookie = new THREE.Group(); { const dough = mat(0xe0a050, { emissive: 0xe0a050, emissiveIntensity: 0.25 }), chip = [0xff6fae, 0x6fd0ff, 0xffe066, 0x9ff08a, 0xc08aff]; mesh(cookie, new THREE.CylinderGeometry(0.85, 0.9, 0.24, 26).rotateX(Math.PI / 2), dough); mesh(cookie, new THREE.TorusGeometry(0.84, 0.13, 8, 28), dough);
+  for (let i = 0; i < 14; i++) for (const s of [-1, 1]) mesh(cookie, new THREE.SphereGeometry(0.12, 10, 8).scale(1, 1, 0.6), mat(chip[i % 5], { emissive: chip[i % 5], emissiveIntensity: 0.6 }), Math.cos(i * 2.4) * (0.15 + (i % 5) * 0.14), Math.sin(i * 2.4) * (0.15 + (i % 5) * 0.14), s * 0.13); fuse(cookie); }
+const aura = halo(0xff9fe0, 5, 0.6), cookiePillar = new THREE.Mesh(pillarGeo, beamMat(0xff9fe0, 0.55)); cookiePillar.material.vertexColors = true; cookiePillar.scale.set(2, 3, 2); cookie.visible = aura.visible = cookiePillar.visible = false; scene.add(cookie, aura, cookiePillar);
+export const eatCookie = () => { cookie.visible = false; };
+export function drawCookie(w: World, _dt: number, t: number) {
+  const c = w.cookie, on = !!c?.there; cookie.visible = aura.visible = cookiePillar.visible = on; if (!on || !spots.length) return;
+  const s = spots[c!.spot], p = pieces[c!.spot].pos; if (s.fixed) p.copy(s.rest); else toNow(s.rest, p);
+  cookie.position.copy(p).setY(p.y + 1.35 + Math.sin(t * 2.4) * 0.15); cookie.rotation.y = t * 2; aura.position.copy(cookie.position); aura.scale.setScalar(4.5 + Math.sin(t * 5) * 0.6); cookiePillar.position.copy(p);
 }
 
 // ---------- his face ----------

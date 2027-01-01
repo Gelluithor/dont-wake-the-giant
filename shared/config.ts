@@ -66,7 +66,7 @@ export const MOVE = {
 };
 
 export type LootType =
-  | "crumb" | "button" | "coin" | "earring" | "ring" | "tooth" | "watch" | "crown" | "curio";
+  | "crumb" | "button" | "coin" | "earring" | "ring" | "tooth" | "watch" | "crown" | "curio" | "sack";
 
 export interface LootDef {
   name: string;
@@ -90,6 +90,7 @@ export const LOOT: Record<LootType, LootDef> = {
   watch: { name: "Pocket Watch", value: 18, weight: 7, pry: 2.5, heavy: true, respawn: 0 },
   crown: { name: "Crown", value: 30, weight: 9, pry: 5, heavy: true, respawn: 0 },
   curio: { name: "Curio", value: 0, weight: 0.5, pry: 0, heavy: false, respawn: 0 },
+  sack: { name: "Mystery Sack", value: 5, weight: 1.5, pry: 0, heavy: false, respawn: 0 },
 };
 
 /** What can lie where. Same order as SPOTS in src/giant.ts. */
@@ -122,7 +123,17 @@ export const TEAM_REACH = 3.5;
 /** Everyone is paid the whole haul; a crew's haul is bigger, so each coin is a bit smaller. */
 export const CREW_PAY = [1, 0.72, 0.58, 0.5];
 /** Loot values times this are coins. Set so that an ordinary first full round pays about 40. */
-export const COINS_PER_VALUE = 0.8;
+export const COINS_PER_VALUE = 0.5;
+
+/** What is in the sack: usually a little, sometimes a lot, and the thirtieth in a row without a jackpot is one. */
+export const SACK = { value: [3, 9, 80], chance: [0.8, 0.15, 0.05], sure: 30 };
+/** Let go in the last moment before he looks (or the first after): seconds before the eye opens. */
+export const PERFECT = { window: 0.38, pay: 0.15, max: 3, afterWake: 10 };
+/** The dream cookie: once a night, somewhere odd. For a while nothing wakes him. */
+export const DREAM = { from: 45, to: 75, seconds: 10, speed: 1.35, again: 90 };
+/** Quiet after a fright, and a rush at the end. */
+export const REST = { seconds: 10, noise: 0.5 };
+export const DAWN = { seconds: 30, pay: 1.5, noise: 1.25 };
 
 export const QUIRK = {
   sneeze: { every: [18, 28], build: 2, gust: 0.9 },

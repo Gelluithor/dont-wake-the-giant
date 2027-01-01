@@ -38,9 +38,13 @@ export class Sound {
     this.tensionGain.connect(this.out);
   }
   /** One breath is two bars of four: the snore is the metronome. Each giant has his own tune. */
-  tune(phase: number, asleep: boolean, noise: number, giant: number, busy: boolean) {
+  tune(phase: number, asleep: boolean, noise: number, giant: number, busy: boolean, dream = false) {
     if (!this.ctx || !this.musicOn) return;
     if (!asleep) { this.step16 = -1; return; }
+    if (dream) { // twice as fast and up in the clouds
+      const q = Math.floor(phase * 32); if (q === this.step16) return; this.step16 = q; const n = [72, 76, 79, 84, 79, 76, 74, 77, 81, 86, 81, 77, 76, 79, 83, 88][q % 16], h = (x: number) => 440 * 2 ** ((x - 69) / 12);
+      this.pluck(h(n), 0.22, 0.1, "square"); if (q % 4 === 0) this.pluck(h(n - 36), 0.25, 0.2, "triangle"); this.tick(q % 2 ? 0.05 : 0.02); return;
+    }
     const s = Math.floor(phase * 16);
     if (s === this.step16) return;
     if (s < this.step16) this.bar = (this.bar + 1) % 4;
@@ -137,6 +141,12 @@ export class Sound {
   /** Something far bigger than him breathes out, beyond the hills. */
   omen() { this.hiss(60, 95, 3.4, 0.75, 1, 1.5, "lowpass"); this.tone(38, 27, 3.2, 0.5, "sawtooth"); this.tone(57, 41, 3, 0.25, "sine", 0.1); }
   fanfare() { [[392, 0], [392, 0.16], [392, 0.32], [523, 0.48], [659, 0.8], [587, 1.0], [659, 1.2], [784, 1.45]].forEach(([f, d]) => { this.tone(f, f, 0.45, 0.16, "sawtooth", d); this.tone(f / 2, f / 2, 0.5, 0.14, "triangle", d); }); }
+  perfect(n: number) { const k = 2 ** ((n - 1) / 6); [1047, 1568, 2093].forEach((f, i) => this.tone(f * k, f * k, 0.4, 0.16, "triangle", i * 0.05)); this.hiss(5000, 9000, 0.3, 0.1); }
+  dawn() { [392, 494, 587, 784, 988].forEach((f, i) => this.tone(f, f, 0.7, 0.12, "triangle", i * 0.11)); this.tone(1976, 2637, 0.12, 0.07, "sine", 0.7); this.tone(2349, 1976, 0.14, 0.07, "sine", 0.86); }
+  spring() { this.tone(180, 720, 0.28, 0.22, "triangle"); this.tone(240, 960, 0.24, 0.1, "square", 0.03); }
+  countdown(s: number) { this.tone(s === 1 ? 880 : 660, s === 1 ? 880 : 660, 0.14, 0.2, "square"); }
+  hicSoon() { this.tone(150, 230, 0.7, 0.16, "sawtooth"); }
+  hic() { this.tone(210, 620, 0.13, 0.4, "square"); this.tone(90, 40, 0.2, 0.5, "sine"); }
   whoosh() { this.hiss(200, 2400, 1.6, 0.35, 0.8, 1); }
   end() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, f, 0.3, 0.16, "triangle", i * 0.11)); }
 }

@@ -63,7 +63,7 @@ export class Online implements Session {
   private add(id: string, name: string | null) { if (id !== this.me) this.remotes.set(id, new Remote(id, name ?? "Thief")); }
   private post(m: ToServer) { try { this.room.send(m); } catch { /* reconnecting: what matters is sent again */ } }
   hello() { this.post({ t: "hello", seat: this.seat() }); }
-  start(giant: number, mode: Mode) { this.post({ t: "start", giant, mode }); }
+  start(giant: number, mode: Mode, card = "", pity = 0) { this.post({ t: "start", giant, mode, card, pity }); }
   emote(n: number) { this.post({ t: "emote", n }); }
   /** The server answers in a moment: do not ask for the same thing every frame meanwhile. */
   act(a: Act) {

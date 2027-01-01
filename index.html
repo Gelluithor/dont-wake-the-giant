@@ -12,6 +12,7 @@
 <canvas id="view" tabindex="-1" aria-label="The sleeping giant"></canvas>
 <div id="loading"><div class="sleeper"><i></i><i></i><i></i></div><p>Tiptoeing in</p></div>
 <div id="vignette"></div>
+<div id="flash"></div>
 <div id="hud" hidden>
   <div id="top">
     <div id="clock">3:00</div>
@@ -26,7 +27,7 @@
   <div id="prompt"></div>
   <div id="bag"></div>
   <div id="tools"></div>
-  <div id="crew"></div>
+  <div id="left"><div id="job" role="status"></div><div id="crew"></div></div>
   <div id="help"></div>
 </div>
 <div id="touch" hidden>
@@ -43,7 +44,7 @@
     <nav id="tabs" role="tablist"><button role="tab" data-tab="gear">Gear</button><button role="tab" data-tab="shelf">Shelves</button><button role="tab" data-tab="friends">Friends</button></nav>
     <div id="purse"><span id="money"></span><span id="amount" role="group" aria-label="Levels per purchase"><button data-n="1">x1</button><button data-n="5">x5</button><button data-n="max">MAX</button></span></div>
     <div id="page"></div>
-    <footer id="go"><div id="nights"></div><button id="next"></button></footer>
+    <footer id="go"><div id="nights"></div><button id="next"></button><div id="cards" hidden role="group" aria-label="Pick tonight"></div></footer>
   </div>
 </section>
 <section id="story" hidden><div id="storyText"></div><button id="skip">Skip</button></section>

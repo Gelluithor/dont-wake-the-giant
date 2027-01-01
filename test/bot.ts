@@ -1,27 +1,29 @@
 // A thief that plays by itself with the real movement and the real rules. Careful, not clever.
 import * as THREE from "three";
-import { LOOT, MOVE, QUIRK } from "../shared/config.ts";
+import { DREAM, LOOT, MOVE, QUIRK } from "../shared/config.ts";
 import { act, canTake, createWorld, loadOf, poseOf, pryTime, step, valueOf } from "../shared/rules.ts";
+import { modsOf } from "../shared/cards.ts";
 import type { GameEvent, NewWorld, Report, World } from "../shared/rules.ts";
 import { NO_PERKS } from "../shared/perks.ts";
 import type { Perks } from "../shared/perks.ts";
 import { HEAD_FWD, LAIR, LAIR_R, breathCurve, headToWorld, placeSpots, setBody, setPose, toNow, worldSdf } from "../src/giant.ts";
 import { Player } from "../src/player.ts";
 
-export interface Night { value: number; crown: boolean; wakes: number; caught: number; sold: number; picked: string[]; world: World; stuck: number; quirks: number }
+export interface Night { value: number; crown: boolean; wakes: number; caught: number; sold: number; picked: string[]; world: World; stuck: number; quirks: number; jobs: number }
 const DT = 1 / 60;
 export function playNight(o: NewWorld & { perks1?: Perks; want?: string; only?: number; skill?: number; seconds?: number }): Night {
   const g = o.giant ?? 0; setBody(g); setPose({ breath: 0, roll: 0, legL: 0, legR: 0 });
   const spots = placeSpots(), perks = o.perks1 ?? NO_PERKS, skill = o.skill ?? 1;
-  const w = createWorld({ ...o, perks: { a: perks } }), p = new Player(); p.perks = perks;
+  const w = createWorld({ ...o, perks: { a: perks } }), p = new Player(); p.perks = perks; const night = modsOf(w.card); p.night.gravity = night.gravity;
   if (o.only !== undefined) for (const l of w.loot) { l.state = l.id === o.only ? "there" : "gone"; l.back = -1; if (l.id === o.only && l.type === "curio") l.curio = 0; }
   let rnd = (o.seed ?? 1) * 7919 + 1; const rand = () => (rnd = (rnd * 16807) % 2147483647) / 2147483647;
   const at = spots.map((s) => s.rest.clone()), skip = new Map<number, number>();
-  const n: Night = { value: 0, crown: false, wakes: 0, caught: 0, sold: 0, picked: [], world: w, stuck: 0, quirks: 0 };
+  const n: Night = { value: 0, crown: false, wakes: 0, caught: 0, sold: 0, picked: [], world: w, stuck: 0, quirks: 0, jobs: 0 };
   let out = 0, goal = -1, best = 1e9, since = 0, detour = 0, side = 1, react = 0, calm = false, tries = 0;
   while (!w.over && !(o.only !== undefined && w.sold)) {
     const ps = poseOf(w); setPose({ breath: breathCurve(w.breath), roll: ps.roll, legL: ps.legL, legR: ps.legR });
     spots.forEach((s, i) => (s.fixed ? at[i].copy(s.rest) : toNow(s.rest, at[i])));
+    p.night.speed = night.speed * (w.dream ? DREAM.speed : 1); if (w.cookie?.there && at[w.cookie.spot].distanceTo(p.pos) < MOVE.reach) act(w, "a", { k: "cookie" }, []);
     const load = loadOf(w, "a"), ev: GameEvent[] = [], home = Math.hypot(p.pos.x - LAIR.x, p.pos.z - LAIR.z);
     if (out > 0) { if ((out -= DT) <= 0) p.reset(); }
     const danger = w.eye === "warn" || w.eye === "open";
@@ -75,6 +77,8 @@ export function playNight(o: NewWorld & { perks1?: Perks; want?: string; only?: 
     for (const e of ev) {
       if (e.k === "caught" && !e.safe) { n.caught++; out = perks.back; goal = -1; }
       if (e.k === "pick") n.picked.push(e.type);
+      if (e.k === "job") n.jobs++;
+      if (e.k === "hic" && !e.soon && p.riding) p.fling(new THREE.Vector3(p.vel.x * 0.6, 9, p.vel.z * 0.6), 0.1);
       if (e.k === "crown") n.crown = true;
       if (e.k === "quirk" && e.what === "act") n.quirks++;
       if (e.k === "stomp" && p.riding && p.pos.z > 12) p.fling(new THREE.Vector3(0, 6, 0));

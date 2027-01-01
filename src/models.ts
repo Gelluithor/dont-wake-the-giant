@@ -49,6 +49,10 @@ export function lootModel(type: LootType, giant: number, golden = false): G {
       put(g, box(0.07, 0.03, 0.5), 0x2a1a22, 0.1, 0.37, -0.18, 0, -0.5); put(g, box(0.05, 0.03, 0.62), 0x2a1a22, -0.2, 0.37, 0.14, 0, -1); put(g, cyl(0.14, 0.14, 0.24, 12), au, 0, 0.2, -1.14, Math.PI / 2); put(g, ring(0.24, 0.06), au, 0, 0.2, -1.42, Math.PI / 2); break;
     }
     case "crown": { const c = crownMesh(giant); c.scale.setScalar(1.25); g.add(c); break; }
+    case "sack": {
+      const s = mat(0xb06ad0, { roughness: 0.9, emissive: 0xb06ad0, emissiveIntensity: 0.16 }), q = mat(0xffe08a, { emissive: 0xffe08a, emissiveIntensity: 0.5 }); put(g, ball(0.62), s, 0, 0.52).scale.set(1, 0.92, 1); put(g, cyl(0.16, 0.34, 0.3), s, 0, 1.12); put(g, cone(0.3, 0.3), s, 0, 1.36, 0, Math.PI); put(g, ring(0.2, 0.06), au, 0, 1.2, 0, Math.PI / 2);
+      for (const r of [0, Math.PI]) { const f = grp(); f.rotation.y = r; g.add(f); put(f, ring(0.15, 0.05, 4.2), q, 0, 0.66, 0.6, 0, 0, -1.3); put(f, box(0.09, 0.14, 0.06), q, 0.01, 0.45, 0.62); put(f, ball(0.06), q, 0.01, 0.3, 0.6); } break;
+    }
     case "curio": break;
   }
   return fuse(g);

@@ -1,11 +1,14 @@
 // The rules of a night: noise, the eye, loot and every giant's trick. No DOM, no three.js and
 // plain data only: the same code runs on the page (solo) and in patch's game server (co-op).
 import {
-  BREATH_SECONDS, COINS_PER_VALUE, CREW_PAY, ENDLESS, EYE, GOLD, LOOT, LOST_RESPAWN, MOVE, MULTIPLIER, NOISE,
-  PLACES, QUIRK, ROUND_SECONDS, SPOT_TYPES, TEAM_REACH, TUTORIAL_EYE,
+  BREATH_SECONDS, COINS_PER_VALUE, CREW_PAY, DAWN, DREAM, ENDLESS, EYE, GOLD, LOOT, LOST_RESPAWN, MOVE, MULTIPLIER, NOISE,
+  PERFECT, PLACES, QUIRK, REST, ROUND_SECONDS, SACK, SPOT_TYPES, TEAM_REACH, TUTORIAL_EYE,
 } from "./config.ts";
 import type { LootType } from "./config.ts";
+import { CARD, SUIT, isBig, modsOf } from "./cards.ts";
 import { GIANTS } from "./giants.ts";
+import { JOB_PAY, KINDS } from "./jobs.ts";
+import type { Job } from "./jobs.ts";
 import { NO_PERKS } from "./perks.ts";
 import type { Perks } from "./perks.ts";
 
@@ -26,6 +29,8 @@ export interface Loot {
   back: number;
   /** Where it lies when somebody threw it, instead of its own spot. */
   at: [number, number, number] | null;
+  /** World time when it slips out of the bag (Hot Potato), or 0. */
+  until: number;
 }
 
 export interface World {
@@ -65,6 +70,24 @@ export interface World {
   cool: Record<string, { sheep: number[]; powder: number[] }>;
   perks: Record<string, Perks>;
   rng: number;
+  /** Tonight's card, and how many pieces of the picker's gear suit it. */
+  card: string;
+  suited: number;
+  /** Jobs, sack, cookie, rhythm, dawn: everything after the very first night. */
+  extras: boolean;
+  job: Job | null;
+  jobs: string[];
+  /** The dream cookie lies at this spot; `at`: world time when it turns up. */
+  cookie: { spot: number; at: number; there: boolean } | null;
+  dream: number;
+  rest: number;
+  hic: number;
+  moved: Record<string, number>;
+  combo: Record<string, number>;
+  judged: boolean;
+  nice: boolean;
+  /** Sacks since the last jackpot. */
+  pity: number;
 }
 
 /** What each thief did since the last step. */
@@ -90,7 +113,8 @@ export type Act =
   | { k: "sell"; at: "home" | "cart" }
   | { k: "throw"; from: [number, number, number]; to: [number, number, number]; secs: number; all: boolean }
   | { k: "sheep"; x: number; y: number; z: number }
-  | { k: "powder" };
+  | { k: "powder" }
+  | { k: "cookie" };
 
 export type GameEvent =
   | { k: "warn"; len: number }
@@ -99,7 +123,7 @@ export type GameEvent =
   | { k: "caught"; id: string; safe: boolean; lost: number }
   | { k: "dodge"; id: string; left: number }
   | { k: "pick"; id: string; loot: number; type: LootType; count: number; gold: boolean; curio: number }
-  | { k: "sell"; id: string; count: number; mult: number; value: number; curios: number[]; cart: boolean; gold: boolean }
+  | { k: "sell"; id: string; count: number; mult: number; value: number; curios: number[]; cart: boolean; gold: boolean; sack: number }
   | { k: "throw"; id: string; loot: number[]; from: [number, number, number]; to: [number, number, number]; secs: number }
   | { k: "land"; loot: number }
   | { k: "back"; loot: number }
@@ -110,6 +134,15 @@ export type GameEvent =
   | { k: "sheepGone"; blown: boolean }
   | { k: "powder"; id: string }
   | { k: "crown"; id: string }
+  | { k: "perfect"; id: string; n: number }
+  | { k: "job"; job: Job; value: number }
+  | { k: "newJob" }
+  | { k: "cookie"; spot: number }
+  | { k: "dream"; id: string }
+  | { k: "dreamEnd" }
+  | { k: "dawn" }
+  | { k: "hic"; soon: boolean }
+  | { k: "slip"; id: string; loot: number }
   | { k: "over" };
 
 /** The world's own dice: the same seed plays the same night. */
@@ -126,12 +159,13 @@ export interface NewWorld {
   crown?: boolean;
   /** Pieces of the collection that may turn up tonight. */
   curios?: number[];
+  card?: string; suited?: number; extras?: boolean; pity?: number;
   perks?: Record<string, Perks>;
 }
 export function createWorld(o: NewWorld = {}): World {
-  const mode = o.mode ?? "night", giant = o.giant ?? 0, quirk = GIANTS[giant].quirk, perks = o.perks ?? {};
+  const mode = o.mode ?? "night", giant = o.giant ?? 0, quirk = GIANTS[giant].quirk, perks = o.perks ?? {}, card = mode !== "endless" && CARD[o.card ?? ""] ? o.card! : "", m = modsOf(card);
   const w: World = {
-    mode, giant, time: 0, left: mode === "endless" ? 0 : o.seconds ?? ROUND_SECONDS, over: false,
+    mode, giant, time: 0, left: mode === "endless" ? 0 : o.seconds ?? (m.seconds || ROUND_SECONDS), over: false,
     noise: 0, eye: "sleep", eyeT: 0, eyeLen: 0, wakes: 0,
     safeEye: false, tutorialAt: o.tutorial ? TUTORIAL_EYE.latest : -1,
     breath: 0, caught: [], earned: 0, sold: 0, best: 0, crown: false,
@@ -140,9 +174,10 @@ export function createWorld(o: NewWorld = {}): World {
     dog: quirk === "dog" ? { x: 17, z: -6, to: 0, alert: 0, bark: 0, dir: 0 } : null,
     peek: quirk === "peek" ? { x: 10, z: 8 } : null,
     sheep: null, cover: 0, safe: {}, creep: {}, chances: {}, cool: {}, perks: {}, rng: (o.seed ?? 1) | 0,
-    loot: (o.spots ?? SPOT_TYPES).map((type, id) => ({ id, type, state: "there", by: null, gold: false, curio: -1, pry: 0, back: -1, at: null })),
+    loot: (o.spots ?? SPOT_TYPES).map((type, id) => ({ id, type, state: "there", by: null, gold: false, curio: -1, pry: 0, back: -1, at: null, until: 0 })),
+    card, suited: o.suited ?? 0, extras: !!o.extras, job: null, jobs: [], cookie: null, dream: 0, rest: 0, hic: m.hiccup, moved: {}, combo: {}, judged: false, nice: false, pity: o.pity ?? 0,
   };
-  for (const l of w.loot) if (canShine(l)) l.gold = roll(w) < GOLD.chance;
+  for (const l of w.loot) if (canShine(l)) l.gold = roll(w) < GOLD.chance * m.gold;
   for (const l of w.loot) if (l.type === "crown" && !(o.crown && mode === "night")) l.state = "gone";
   for (const id of Object.keys(perks)) enter(w, id, perks[id]);
   const all = Object.values(perks), best = (f: (p: Perks) => number) => all.reduce((m, p) => Math.max(m, f(p)), 0);
@@ -156,14 +191,51 @@ export function createWorld(o: NewWorld = {}): World {
   // Curios: a piece or two you do not have yet, in different corners each night.
   const places = w.loot.filter((l) => l.type === "curio"), pool = [...(o.curios ?? [])];
   for (const l of places) l.state = "gone";
-  for (let i = mode === "night" && !o.tutorial ? Math.max(1, best((p) => p.curios)) : 0; i > 0 && pool.length && places.length; i--) {
-    if (roll(w) > 0.62) continue;
+  for (let i = mode === "night" && !o.tutorial ? Math.max(1, best((p) => p.curios), m.curios) : 0, sure = m.curios > 0; i > 0 && pool.length && places.length; i--) {
+    if (roll(w) > 0.62 && !sure) continue;
+    sure = false;
     const l = places.splice(Math.floor(roll(w) * places.length), 1)[0];
     l.state = "there"; l.curio = pool.splice(Math.floor(roll(w) * pool.length), 1)[0];
   }
+  if (w.extras) {
+    // A sack instead of some button or coin, and a cookie where no curio lies tonight.
+    const small = w.loot.filter((l, i) => i > 0 && (l.type === "button" || l.type === "coin") && !l.gold);
+    if (small.length) small[Math.floor(roll(w) * small.length)].type = "sack";
+    const free = w.loot.filter((l) => l.type === "curio" && l.state === "gone");
+    if (free.length) w.cookie = { spot: free[Math.floor(roll(w) * free.length)].id, at: between(w, [DREAM.from, DREAM.to]) * (m.seconds ? 0.5 : 1), there: false };
+    nextJob(w);
+  }
   return w;
 }
-const canShine = (l: Loot) => l.type !== "crown" && l.type !== "curio";
+const canShine = (l: Loot) => l.type !== "crown" && l.type !== "curio" && l.type !== "sack";
+export const isDawn = (w: World) => w.extras && w.mode !== "endless" && w.left <= DAWN.seconds;
+/** In the first half of a breath he snores in, loudly: that covers your steps. */
+export const snoring = (w: World) => w.breath < 0.55;
+
+function nextJob(w: World) {
+  const n = w.jobs.length; w.job = null;
+  if (n >= JOB_PAY.length || w.mode === "endless") return;
+  const can = KINDS.filter((k) => !w.jobs.includes(k.id) && (k.needs !== "early" || w.time < 1) && (k.id !== "dawn" || w.left > DAWN.seconds + 20) && (k.id !== "quiet" || w.left > 70)
+    && (k.id !== "sack" || w.loot.some((l) => l.type === "sack" && l.state !== "gone")) && (k.id !== "cookie" || (!!w.cookie && w.left > 60)) && (k.id !== "heavy" || w.loot.some((l) => LOOT[l.type].heavy && l.type !== "crown" && l.state === "there")));
+  // The first wish is an easy one.
+  const pool = n ? can : can.filter((k) => ["trip", "kind", "early", "sack"].includes(k.id));
+  if (!pool.length) return;
+  const k = pool[Math.floor(roll(w) * pool.length)], kinds = (k.of ?? []).filter((t) => k.id !== "shiny" || w.loot.some((l) => l.type === t && l.state === "there"));
+  if (k.of && !kinds.length) return;
+  w.jobs.push(k.id);
+  w.job = { id: k.id, goal: k.goal, have: 0, n, of: kinds.length ? kinds[Math.floor(roll(w) * kinds.length)] : null };
+}
+function work(w: World, id: string, add: number, out: GameEvent[], best = false) {
+  const j = w.job; if (!j || j.id !== id || w.over) return;
+  j.have = Math.min(j.goal, best ? Math.max(j.have, add) : j.have + add);
+  if (j.have < j.goal) return;
+  const value = JOB_PAY[j.n] * COINS_PER_VALUE * crewPay(w);
+  w.earned += value; out.push({ k: "job", job: { ...j }, value });
+  nextJob(w); if (w.job) out.push({ k: "newJob" });
+}
+export const crewPay = (w: World) => CREW_PAY[Math.min(CREW_PAY.length, Math.max(1, Object.keys(w.perks).length)) - 1];
+/** What tonight, the hour and somebody's steady nerves do to a sale. */
+export const bonusOf = (w: World, id: string) => modsOf(w.card).pay * (1 + w.suited * SUIT) * (isDawn(w) ? DAWN.pay : 1) * (1 + (w.combo[id] ?? 0) * PERFECT.pay);
 
 /** A thief joins, or comes back from the shop with new gear. */
 export function enter(w: World, id: string, p: Perks) {
@@ -173,18 +245,18 @@ export function enter(w: World, id: string, p: Perks) {
 }
 export function leave(w: World, id: string) {
   lose(w, id, true);
-  delete w.perks[id]; delete w.cool[id]; delete w.chances[id]; delete w.safe[id]; delete w.creep[id];
+  delete w.perks[id]; delete w.cool[id]; delete w.chances[id]; delete w.safe[id]; delete w.creep[id]; delete w.moved[id]; delete w.combo[id];
 }
 const perk = (w: World, id: string) => w.perks[id] ?? NO_PERKS;
 const crewMax = (w: World, f: (p: Perks) => number, base: number) => Object.values(w.perks).reduce((m, p) => Math.max(m, f(p)), base);
 
 export const carriedBy = (w: World, id: string) => w.loot.filter((l) => l.state === "carried" && l.by === id);
-export const valueOf = (w: World, l: Loot) => LOOT[l.type].value * (l.gold ? GOLD.times : 1) * (w.wanted.includes(l.type) ? 2 : 1);
+export const valueOf = (w: World, l: Loot) => LOOT[l.type].value * (l.type === "crumb" ? modsOf(w.card).crumb * modsOf(w.card).small : isBig(l.type) ? modsOf(w.card).big : l.type === "crown" ? 1 : modsOf(w.card).small) * (l.gold ? GOLD.times : 1) * (w.wanted.includes(l.type) ? 2 : 1);
 
 /** How much somebody carries and what it does to them. `team`: a friend is close enough to help. */
 export function loadOf(w: World, id: string, team = false) {
-  const p = perk(w, id), items = carriedBy(w, id);
-  const weight = items.reduce((s, l) => s + LOOT[l.type].weight, 0) * p.weight * (team ? 0.7 : 1);
+  const p = perk(w, id), items = carriedBy(w, id), m = modsOf(w.card);
+  const weight = items.reduce((s, l) => s + LOOT[l.type].weight, 0) * p.weight * m.weight * (team ? 0.7 : 1);
   const heavy = items.filter((l) => LOOT[l.type].heavy).length;
   // Alone with something big: slower and louder, until Team Lift takes that away.
   const alone = heavy && !team ? p.lift : 0;
@@ -193,7 +265,7 @@ export function loadOf(w: World, id: string, team = false) {
     items, weight, heavy: heavy > 0, hands: heavy,
     speed: Math.max(MOVE.minWeightFactor, 1 - weight * MOVE.speedPerWeight * p.slow) * (1 - (1 - MOVE.heavySolo) * alone * p.heavySlow),
     noise: (1 + weight * NOISE.perWeight * p.rattle) * (1 + (NOISE.heavySolo - 1) * alone * p.heavyNoise),
-    mult: Math.min(MULTIPLIER.max, 1 + Math.max(0, count - 1) * MULTIPLIER.perItem),
+    mult: Math.min(MULTIPLIER.max, 1 + Math.max(0, count - 1) * MULTIPLIER.perItem * m.stack),
     value: items.reduce((s, l) => s + valueOf(w, l), 0),
   };
 }
@@ -210,7 +282,7 @@ export function canTake(w: World, id: string, lootId: number): boolean {
 export const pryTime = (w: World, id: string, l: Loot) => LOOT[l.type].pry * (l.at ? 0 : 1) * perk(w, id).pryNeed;
 
 function take(w: World, id: string, l: Loot, out: GameEvent[]) {
-  l.state = "carried"; l.by = id; l.pry = 0; l.at = null;
+  l.state = "carried"; l.by = id; l.pry = 0; l.at = null; l.until = modsOf(w.card).slip && l.type !== "crown" && l.curio < 0 ? w.time + modsOf(w.card).slip : 0;
   if (!perk(w, id).softPick) addNoise(w, NOISE.pickup);
   if (w.tutorialAt >= 0) w.tutorialAt = Math.min(w.tutorialAt, w.time + TUTORIAL_EYE.afterPickup);
   out.push({ k: "pick", id, loot: l.id, type: l.type, count: carriedBy(w, id).length, gold: l.gold, curio: l.curio });
@@ -218,16 +290,29 @@ function take(w: World, id: string, l: Loot, out: GameEvent[]) {
 function gone(w: World, l: Loot, secs: number) {
   l.state = "gone"; l.by = null; l.at = null; l.pry = 0; l.back = secs;
   if (l.curio >= 0 || l.type === "crown") return;
-  l.gold = roll(w) < GOLD.chance;
+  l.gold = canShine(l) && roll(w) < GOLD.chance * modsOf(w.card).gold;
 }
 function cash(w: World, id: string, items: Loot[], mult: number, cut: number, cart: boolean, out: GameEvent[]) {
-  const value = items.reduce((s, l) => s + valueOf(w, l), 0) * mult * cut * COINS_PER_VALUE;
+  let sack = -1, inside = 0;
+  for (const l of items) if (l.type === "sack") {
+    const r = roll(w); sack = w.pity >= SACK.sure - 1 || r < SACK.chance[2] ? 2 : r < SACK.chance[2] + SACK.chance[1] ? 1 : 0;
+    w.pity = sack === 2 ? 0 : w.pity + 1; inside += SACK.value[sack];
+  }
+  const loot = items.reduce((s, l) => s + (l.type === "sack" ? 0 : valueOf(w, l)), 0);
+  const value = (loot * mult * bonusOf(w, id) + inside) * cut * COINS_PER_VALUE;
   const gold = items.some((l) => l.gold), curios = items.filter((l) => l.curio >= 0).map((l) => l.curio);
   const crown = items.some((l) => l.type === "crown");
-  for (const l of items) gone(w, l, w.mode === "endless" && canShine(l) ? LOOT[l.type].respawn || 50 : LOOT[l.type].respawn || -1);
-  const paid = value * CREW_PAY[Math.min(CREW_PAY.length, Math.max(1, Object.keys(w.perks).length)) - 1];
+  for (const l of items) gone(w, l, w.mode === "endless" && canShine(l) ? LOOT[l.type].respawn || 50 : LOOT[l.type].respawn * (l.type === "crumb" ? modsOf(w.card).crumbBack : 1) || -1);
+  const paid = value * crewPay(w);
   w.earned += paid; w.sold += items.length; w.best = Math.max(w.best, paid);
-  out.push({ k: "sell", id, count: items.length, mult, value: paid, curios, cart, gold });
+  out.push({ k: "sell", id, count: items.length, mult, value: paid, curios, cart, gold, sack });
+  w.combo[id] = 0;
+  const real = items.filter((l) => l.curio < 0);
+  work(w, "trip", real.length, out, true); work(w, "early", w.time < 60 ? real.length : 0, out); work(w, "quiet", real.length, out);
+  if (isDawn(w)) work(w, "dawn", real.length, out);
+  if (sack >= 0) work(w, "sack", 1, out);
+  work(w, "heavy", real.filter((l) => LOOT[l.type].heavy && l.type !== "crown").length, out);
+  for (const kind of ["kind", "shiny"]) if (w.job?.id === kind) { const of = w.job.of; work(w, kind, real.filter((l) => l.type === of).length, out); }
   if (crown) { w.crown = true; w.over = true; out.push({ k: "crown", id }, { k: "over" }); }
 }
 
@@ -269,6 +354,11 @@ export function act(w: World, id: string, a: Act, out: GameEvent[]) {
       out.push({ k: "sheep", x: a.x, y: a.y, z: a.z });
       break;
     }
+    case "cookie":
+      if (!w.cookie?.there || w.eye !== "sleep") return;
+      w.cookie = w.mode === "endless" ? { ...w.cookie, there: false, at: w.time + DREAM.again } : null;
+      w.dream = DREAM.seconds; w.noise = Math.min(w.noise, 20); out.push({ k: "dream", id }); work(w, "cookie", 1, out);
+      break;
     case "powder": {
       const c = (w.cool[id] ??= { sheep: [], powder: [] });
       c.powder = c.powder.filter((t) => t > w.time);
@@ -300,7 +390,7 @@ export function lose(w: World, id: string, all = false): number {
   return items.length;
 }
 
-function addNoise(w: World, n: number) { if (w.eye === "sleep") w.noise = Math.min(NOISE.max, w.noise + n); }
+function addNoise(w: World, n: number) { if (w.eye === "sleep" && !w.dream) w.noise = Math.min(NOISE.max, w.noise + n); }
 
 /** How his body is lying right now: the page bends the giant by this. */
 export function poseOf(w: World) {
@@ -394,13 +484,27 @@ export function step(w: World, dt: number, reports: Report[], out: GameEvent[], 
     if (!perk(w, by).throwSoft) addNoise(w, 4);
     out.push({ k: "land", loot: l.id });
   }
+  const card = modsOf(w.card);
+  if (w.extras) {
+    w.rest = Math.max(0, w.rest - dt);
+    if (w.dream && (w.dream = Math.max(0, w.dream - dt)) === 0) out.push({ k: "dreamEnd" });
+    if (w.cookie && !w.cookie.there && w.time >= w.cookie.at) { w.cookie.there = true; out.push({ k: "cookie", spot: w.cookie.spot }); }
+    if (!endless && w.left <= DAWN.seconds && w.left + dt > DAWN.seconds) out.push({ k: "dawn" });
+    if (w.job?.id === "early" && w.time > 60) { nextJob(w); if (w.job) out.push({ k: "newJob" }); }
+  }
+  if (card.hiccup && w.eye === "sleep" && w.quirk.on === "") {
+    const was = w.hic; w.hic -= dt;
+    if (was > 0.9 && w.hic <= 0.9) out.push({ k: "hic", soon: true });
+    if (w.hic <= 0) { w.hic = card.hiccup * (0.8 + 0.4 * roll(w)); out.push({ k: "hic", soon: false }); }
+  }
+  if (card.slip) for (const l of w.loot) if (l.state === "carried" && l.until && w.time > l.until) { const id = l.by!; gone(w, l, LOST_RESPAWN); out.push({ k: "slip", id, loot: l.id }); }
   if (w.sheep && (w.sheep.left -= dt) <= 0) { w.sheep = null; out.push({ k: "sheepGone", blown: false }); }
 
   const crew = NOISE.crew[Math.min(NOISE.crew.length, Math.max(1, reports.length)) - 1] * NOISE.giant[w.giant] * (1 + w.heat * ENDLESS.noise);
   let made = trick(w, dt, reports, out), still = true;
   for (const r of reports) {
     if (r.out) continue;
-    if (r.moving || r.prying >= 0) still = false;
+    if (r.moving || r.prying >= 0) { still = false; w.moved[r.id] = w.time; }
     const p = perk(w, r.id);
     made += (r.emit * dt + r.bump) * loadOf(w, r.id, hasHelp(w, r, reports)).noise * crew;
     if (r.prying >= 0 && canTake(w, r.id, r.prying)) {
@@ -413,10 +517,14 @@ export function step(w: World, dt: number, reports: Report[], out: GameEvent[], 
     }
   }
 
+  made *= card.noise;
+  if (w.extras) made *= (snoring(w) ? card.loud : card.hush) * (w.rest ? REST.noise : 1) * (isDawn(w) ? DAWN.noise : 1);
+  if (w.dream) made = 0;
+
   switch (w.eye) {
     case "sleep": {
       const loud = w.noise + made >= NOISE.max;
-      const drain = NOISE.decay * crewMax(w, (p) => p.decay, 1) * (still ? crewMax(w, (p) => p.calm, 1) : 1);
+      const drain = NOISE.decay * card.decay * crewMax(w, (p) => p.decay, 1) * (still ? crewMax(w, (p) => p.calm, 1) : 1);
       w.noise = Math.max(0, w.noise + made - drain * dt);
       const lesson = w.tutorialAt >= 0 && w.time >= w.tutorialAt;
       if (loud || lesson) {
@@ -425,15 +533,15 @@ export function step(w: World, dt: number, reports: Report[], out: GameEvent[], 
         w.noise = NOISE.max;
         w.eye = "warn"; w.eyeT = 0;
         w.eyeLen = w.safeEye ? EYE.warn * 1.4
-          : Math.max(crewMax(w, (p) => p.warnMin, EYE.warnMin), EYE.warn + crewMax(w, (p) => p.warn, 0) - w.wakes * EYE.warnStep - w.heat * ENDLESS.warn);
-        if (!w.safeEye) w.wakes++;
+          : Math.max(crewMax(w, (p) => p.warnMin, EYE.warnMin), EYE.warn + crewMax(w, (p) => p.warn, 0) + card.warn - w.wakes * EYE.warnStep - w.heat * ENDLESS.warn);
+        if (!w.safeEye) { w.wakes++; if (w.job?.id === "quiet") w.job.have = 0; }
         out.push({ k: "warn", len: w.eyeLen });
       }
       break;
     }
     case "warn":
       if (w.eyeT >= w.eyeLen) {
-        w.eye = "open"; w.eyeT = 0; w.caught = []; w.safe = {}; w.creep = {};
+        w.eye = "open"; w.eyeT = 0; w.caught = []; w.safe = {}; w.creep = {}; w.judged = false; w.nice = false;
         w.eyeLen = between(w, [EYE.openMin, EYE.openMax]) + Math.min(1.5, w.heat * ENDLESS.open) - crewMax(w, (p) => p.openLess, 0);
         w.cover = w.sheep ? w.sheep.safe : 0;
         out.push({ k: "open", safe: w.safeEye, sheep: !!w.sheep });
@@ -451,14 +559,26 @@ export function step(w: World, dt: number, reports: Report[], out: GameEvent[], 
           w.chances[r.id]--; w.safe[r.id] = w.eyeT + p.chanceSafe;
           out.push({ k: "dodge", id: r.id, left: w.chances[r.id] }); continue;
         }
-        w.caught.push(r.id);
+        w.caught.push(r.id); w.combo[r.id] = 0;
+        if (card.cost && !w.safeEye) w.left = Math.max(1, w.left - card.cost);
         out.push({ k: "caught", id: r.id, safe: w.safeEye, lost: w.safeEye ? 0 : lose(w, r.id) });
         if (endless && !w.safeEye && --w.lives <= 0) { w.over = true; out.push({ k: "over" }); return; }
+      }
+      // Whoever let go at the very last moment has earned something.
+      const late = EYE.grace + (o.lag ?? 0) + 0.05;
+      if (w.extras && !w.judged && !w.safeEye && w.eyeT >= late) {
+        w.judged = true;
+        for (const r of reports) {
+          const last = w.time - (w.moved[r.id] ?? -1e9) - w.eyeT;
+          if (r.out || r.moving || r.prying >= 0 || w.caught.includes(r.id) || last > PERFECT.window) continue;
+          w.combo[r.id] = Math.min(PERFECT.max, (w.combo[r.id] ?? 0) + 1); w.nice = true;
+          out.push({ k: "perfect", id: r.id, n: w.combo[r.id] }); work(w, "perfect", 1, out);
+        }
       }
       if (w.eyeT >= w.eyeLen) {
         if (w.sheep) { w.sheep = null; out.push({ k: "sheepGone", blown: true }); }
         w.eye = "closing"; w.eyeT = 0; w.eyeLen = EYE.closing; w.cover = 0;
-        w.noise = Math.min(NOISE.afterWake, ...Object.values(w.perks).map((p) => p.afterWake)); w.safeEye = false;
+        w.noise = Math.min(NOISE.afterWake, ...Object.values(w.perks).map((p) => p.afterWake)) - (w.nice ? PERFECT.afterWake : 0); w.safeEye = false; if (w.extras) w.rest = REST.seconds;
         out.push({ k: "close" });
       }
       break;

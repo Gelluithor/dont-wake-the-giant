@@ -41,13 +41,20 @@ export class Player {
   private burst = 0;
   private rest = new THREE.Vector3();
   private hookT = 0;
+  /** Seconds left of a ride through the air (mushroom, kite, cannon, balloon): nothing to hit, nothing to steer. */
+  aloft = 0;
+  /** Tonight's own rules for moving. */
+  night = { speed: 1, gravity: 1 };
 
   /** Pulled along the rope to a spot on a surface. */
   hook(to: THREE.Vector3) { this.hooked = to.clone(); this.hookT = 0; this.mode = "air"; this.riding = false; if (!this.perks.hookSilent) this.bump += 3; }
   /** Thrown off by a sneeze, a kick or a spring. */
   fling(v: THREE.Vector3, letGo = 0.35) { this.vel.copy(v); this.mode = "air"; this.letGo = letGo; this.riding = false; this.hooked = null; }
 
+  ride(v: THREE.Vector3, secs: number) { this.fling(v, 0); this.aloft = secs; }
+
   reset() {
+    this.aloft = 0;
     this.riding = false; this.gliding = false; this.hooked = null; this.airJumped = 0; this.bump = 0;
     this.pos.copy(SPAWN); this.prev.copy(SPAWN); this.vel.set(0, 0, 0);
     this.normal.copy(UP); this.mode = "air"; this.letGo = 0; this.facing = Math.PI;
@@ -68,8 +75,14 @@ export class Player {
     if (push > 0.05) _want.normalize(); else _want.set(0, 0, 0);
     this.sneaking = i.sneak; this.running = i.run && !i.sneak && push > 0;
     if (push && this.vel.lengthSq() < 0.04 && p.burst) this.burst = 0.7;
-    const quick = p.speed * (this.burst > 0 ? 1.25 : 1);
+    const quick = p.speed * this.night.speed * (this.burst > 0 ? 1.25 : 1);
 
+    if (this.aloft > 0) {
+      this.aloft -= dt; this.vel.y -= MOVE.gravity * dt; this.pos.addScaledVector(this.vel, dt); this.facing = Math.atan2(this.vel.x, this.vel.z);
+      this.emit = 0; this.moving = false; this.running = false; this.riding = false; this.mode = "air"; this.air = 0; this.airJumped = 0;
+      if (this.aloft <= 0) this.vel.set(0, -3, 0);
+      return;
+    }
     if (this.hooked) {
       this.hookT += dt;
       _t.subVectors(this.hooked, this.pos);
@@ -80,14 +93,14 @@ export class Player {
       this.air += dt;
       this.gliding = !!p.glide && !!i.hold && this.vel.y < 0 && this.air > 0.25;
       if (this.gliding && p.updraft && this.airJumped < 9) { this.airJumped = 9; this.vel.y = 6; }
-      this.vel.y -= MOVE.gravity * dt;
+      this.vel.y -= MOVE.gravity * this.night.gravity * dt;
       if (this.gliding) this.vel.y = Math.max(this.vel.y, -p.glide);
       if (i.jump && this.airJumped < p.airJumps) {
         this.airJumped++; this.jumped = true; this.air = 0;
         this.vel.y = Math.max(this.vel.y, 0) * 0.3 + MOVE.jump * p.airJump;
         if (!p.airSilent) this.bump += NOISE.jump * 0.6 * p.jumpNoise;
       }
-      const speed = (this.running || this.gliding ? MOVE.run : MOVE.walk) * load.speed * p.speed;
+      const speed = (this.running || this.gliding ? MOVE.run : MOVE.walk) * load.speed * p.speed * this.night.speed;
       if (push) {
         const vy = this.vel.y; this.vel.y = 0;
         toward(this.vel, _want.clone().multiplyScalar(speed), MOVE.airAccel * p.airControl * (this.gliding ? p.glideTurn : 1) * dt);
