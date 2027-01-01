@@ -10,6 +10,7 @@ async function open(n, room) {
   await p.goto(`${URL_}?test=${n + off}${room ? `&room=${room}` : ""}`); await p.waitForFunction(() => window.game && window.game.view !== "load"); return p;
 }
 const ev = (p, f, a) => p.evaluate(f, a), until = (p, f, a) => p.waitForFunction(f, a, { timeout: 12000 }), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const pick = name === "play" ? 2 : 1, go = (p) => p.click(`#cards button:nth-child(${pick}):visible, #next:visible`);
 const run = async () => {
   const a = await open(1); console.log("patch", await ev(a, async () => ({ has: ["rooms", "saves", "local_saves", "stats"].map((f) => [f, window.patch?.has(f)]), me: (await window.patch?.getPlayer())?.name })));
   const gear = name === "crown" ? { fence: 20, bag: 20, boots: 20 } : {};
@@ -19,7 +20,9 @@ const run = async () => {
   await until(p2, () => window.game.room); await until(a, () => window.game.room.room.players.length === 2); check("joined by link", true, code);
   await a.screenshot({ path: `shots/co-${name}-lobby.png` });
   check("only the host can start", await p2.evaluate(() => document.getElementById("next").disabled && !/Starting/.test(document.getElementById("next").textContent)), await p2.textContent("#next"));
-  await a.click("#next"); await until(a, () => game.view === "play"); await until(p2, () => game.view === "play"); check("both are in the night", true);
+  const card = await a.textContent(`#cards button:nth-child(${pick}) b`); await go(a); await until(a, () => game.view === "play"); await until(p2, () => game.view === "play"); check("both are in the night", true);
+  const c = await Promise.all([a, p2].map((p) => ev(p, () => [game.world.card, game.world.job?.id, document.querySelector("#sub").textContent].join()))); check("the leader's card and wish count for both", c[0] === c[1] && c[0].split(",")[0] !== "" , `${card}: ${c[0]}`);
+  const hood = await Promise.all([a, p2].map((p) => ev(p, () => [...game.others.values()][0].color !== game.save.color % 6))); check("nobody wears the same hood", hood[0] && hood[1]);
   // a walks, b watches
   await ev(a, () => game.look(0.3, 0.2)); await a.keyboard.down("KeyW"); await wait(900); await a.keyboard.up("KeyW"); await wait(450);
   const A = await ev(a, () => game.player.pos.toArray()), seen = await ev(p2, () => { const r = [...game.room.remotes.values()][0].now; return [r.x, r.y, r.z]; }); const gap = Math.hypot(...A.map((v, i) => v - seen[i])); check("the other window sees the same place", gap < 0.3 && A[2] < 24, `off by ${gap.toFixed(2)} m`);
@@ -41,13 +44,13 @@ const run = async () => {
   }
   if (name === "host") {
     await a.close(); await until(p2, () => game.room.room.isHost); check("somebody else leads now", true); const t = await ev(p2, () => game.world.left); await wait(1200); check("the night goes on", (await ev(p2, () => game.world.left)) < t - 0.8);
-    await p2.keyboard.press("Escape"); await p2.click("#home"); await until(p2, () => game.view === "shop"); check("home alone", await ev(p2, () => !game.room)); await p2.click("#next").catch(() => {}); await wait(600); await p2.click("#next").catch(() => {}); await until(p2, () => game.view === "play"); check("and on alone", true);
+    await p2.keyboard.press("Escape"); await p2.click("#home"); await until(p2, () => game.view === "shop"); check("home alone", await ev(p2, () => !game.room)); await go(p2).catch(() => {}); await wait(600); await go(p2).catch(() => {}); await until(p2, () => game.view === "play"); check("and on alone", true);
   }
   if (name === "crown") {
     await ev(a, () => { const q = game.loot[30].pos; game.put(q.x, q.y + 1, q.z); }); await wait(300); await a.keyboard.down("KeyE");
     for (let i = 0; i < 90; i++) { const s = await ev(a, () => ({ l: game.world.loot[30].state, e: game.world.eye })); if (s.l === "carried") break; if (s.e === "warn" || s.e === "open") await a.keyboard.up("KeyE"); else await a.keyboard.down("KeyE"); await wait(120); }
     await a.keyboard.up("KeyE"); await ev(a, () => game.put(20, 1, 30)); await until(a, () => game.view === "story"); await until(p2, () => game.view === "shop"); check("the crown counts for the one who earned it", (await ev(a, () => game.save.giant)) === 2 && (await ev(p2, () => game.save.giant)) === 3);
-    await a.click("#skip"); await until(a, () => game.view === "shop"); await wait(500); await a.click("#next"); await wait(800); await p2.screenshot({ path: "shots/co-next.png" }); await until(p2, () => game.view === "play"); await until(a, () => game.view === "play"); check("next night with the second giant", (await ev(p2, () => game.world.giant)) === 1);
+    await a.click("#skip"); await until(a, () => game.view === "shop"); await wait(500); await go(a); await wait(800); await p2.screenshot({ path: "shots/co-next.png" }); await until(p2, () => game.view === "play"); await until(a, () => game.view === "play"); check("next night with the second giant", (await ev(p2, () => game.world.giant)) === 1);
   }
 };
 await run().catch((e) => check("finished", false, e.message.slice(0, 500))); await b.close(); process.exit(bad ? 1 : 0);

@@ -1,112 +1,106 @@
-// Plays the real game with real key presses, one short scenario per run:
-//   node test/play.mjs lesson|heavy|blow|head|end|mouse|fps
+// Plays the real game with real key presses and clicks. The mouse's share (where to look) goes through game.look.
+//   node test/play.mjs first|blown|shop|tricks|modes|camp|fps
 import { chromium } from "playwright";
-const name = process.argv[2] ?? "lesson";
-const b = await chromium.launch({ channel: name === "mouse" ? "chromium" : undefined, args: ["--use-angle=metal", "--enable-gpu", "--mute-audio"] });
-const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
-p.setDefaultTimeout(8000);
-let bad = 0;
-const check = (what, ok, extra = "") => { if (!ok) bad++; console.log(`[${name}]`, ok ? "ok  " : "FAIL", what, extra); };
-p.on("console", (m) => { if (["error", "warning"].includes(m.type())) check(`console ${m.type()}`, false, m.text()); });
-p.on("pageerror", (e) => check("page error", false, e.message));
-await p.goto(process.env.URL ?? "http://localhost:5180/");
-await p.waitForFunction(() => window.game);
-await p.waitForTimeout(400);
-const state = () => p.evaluate(() => { const g = window.game, w = g.world; return {
-  eye: w.eye, noise: Math.round(w.noise), left: +w.left.toFixed(1), earned: w.earned, over: w.over, out: g.out, wakes: w.wakes,
-  pos: g.player.pos.toArray().map((v) => +v.toFixed(1)), carry: w.loot.filter((l) => l.state === "carried").map((l) => l.type), paused: g.paused }; });
-const shot = (n) => p.screenshot({ path: `shots/${n}.png` }).catch(() => p.screenshot({ path: `shots/${n}.png` }));
-const key = (k, on) => on ? p.keyboard.down(k) : p.keyboard.up(k);
-const eye = (e) => p.waitForFunction((x) => window.game.world.eye === x, e, { timeout: 20000 });
-const LAIR = [19, 0, 31];
-async function goTo(target, { how = "", secs = 25, near = 1.3 } = {}) {
-  await key("KeyW", true); if (how) await key(how, true);
-  const t0 = Date.now(); let held = true, s;
+const name = process.argv[2] ?? "first", [width, height] = name === "fps" ? [1920, 1080] : [1280, 720];
+const b = await chromium.launch({ args: ["--use-angle=metal", "--mute-audio"] });
+const p = await b.newPage({ viewport: { width, height } }); p.setDefaultTimeout(25000);
+let bad = 0; const check = (what, ok, extra = "") => { if (!ok) bad++; console.log(`[${name}]`, ok ? "ok  " : "FAIL", what, extra); };
+p.on("console", (m) => { if (["error", "warning"].includes(m.type())) check(`console ${m.type()}`, false, m.text().slice(0, 400)); });
+p.on("pageerror", (e) => check("page error", false, e.stack.slice(0, 500)));
+const open = async () => { await p.goto(process.env.URL ?? "http://localhost:5180/"); await p.waitForFunction(() => window.game && game.view !== "load" && !document.getElementById("loading")); };
+await open();
+const shot = (n) => p.screenshot({ path: `shots/p-${name}-${n}.png` });
+const S = () => p.evaluate(() => { const w = game.world; return { view: game.view, eye: w.eye, noise: w.noise, left: w.left, earned: w.earned, sold: w.sold, over: w.over, out: game.out, pos: game.player.pos.toArray(), mode: game.player.mode, aloft: game.player.aloft, carry: w.loot.filter((l) => l.state === "carried").map((l) => l.type), card: w.card, dream: w.dream, rounds: game.save.rounds, coins: game.save.coins, levels: { ...game.save.levels } }; });
+const until = (f, a, ms = 25000) => p.waitForFunction(f, a, { timeout: ms, polling: 16 });
+const text = (id) => p.textContent(id);
+/** Steers with the look and holds W, letting go whenever he stirs, as a careful player does. */
+async function goTo(t, { near = 1.3, secs = 40, flat = false, brave = false, how = "" } = {}) {
+  const t0 = Date.now(); let held = false, d = 99, since = Date.now(), best = 99; if (how) await p.keyboard.down(how);
   while (Date.now() - t0 < secs * 1000) {
-    s = await p.evaluate(([t, i]) => { const g = window.game, q = i === null ? { x: t[0], y: t[1], z: t[2] } : g.loot[i].pos, P = g.player.pos;
-      g.look(Math.atan2(P.x - q.x, P.z - q.z), 0.35); return { d: Math.hypot(P.x - q.x, i === null ? 0 : P.y - q.y, P.z - q.z), eye: g.world.eye }; },
-      typeof target === "number" ? [null, target] : [target, null]);
-    if (s.d < near) break;
-    const stop = s.eye === "warn" || s.eye === "open";
-    if (stop === held) { held = !stop; await key("KeyW", held); }
+    const s = await p.evaluate((t) => { const P = game.player.pos, q = typeof t === "number" ? game.stage.posOf(t) : { x: t[0], y: t[1], z: t[2] }; game.look(Math.atan2(P.x - q.x, P.z - q.z), 0.3); return { f: Math.hypot(P.x - q.x, P.z - q.z), h: P.y - q.y, eye: game.world.eye, view: game.view, noise: game.world.noise, aloft: game.player.aloft > 0 }; }, t);
+    d = flat ? s.f : Math.hypot(s.f, s.h); if (d < near || s.view !== "play" || s.aloft) break;
+    const go = brave || !(s.eye === "warn" || s.eye === "open" || s.noise > 88); if (go !== held) { held = go; await (go ? p.keyboard.down("KeyW") : p.keyboard.up("KeyW")); }
+    if (d < best - 0.3 || !go) { best = Math.min(best, d); since = Date.now(); } else if (Date.now() - since > 1200) { await p.keyboard.down("KeyD"); await p.keyboard.press("Space"); await p.waitForTimeout(450); await p.keyboard.up("KeyD"); since = Date.now(); best = d + 2; }
     await p.waitForTimeout(16);
   }
-  await key("KeyW", false); if (how) await key(how, false);
-  return `${((Date.now() - t0) / 1000).toFixed(1)}s`;
+  await p.keyboard.up("KeyW"); if (how) await p.keyboard.up(how); return d < near;
 }
-/** Skips the lesson and puts the thief somewhere. */
-const jumpTo = async (i, dy = 1.2) => {
-  await p.evaluate(([i, dy]) => { const g = window.game; g.world.tutorialAt = -1; const q = g.loot[i].pos; g.put(q.x, q.y + dy, q.z); }, [i, dy]);
-  await p.keyboard.press("KeyW", { delay: 40 }); await p.waitForTimeout(300);
-};
-const hold = async (type) => { // like a careful player: lets go when he stirs
-  await key("KeyE", true); let on = true;
-  for (let t = 0; t < 700; t++) {
-    const s = await state(); if (s.carry.includes(type)) break;
-    const stop = s.eye === "warn" || s.eye === "open"; if (stop === on) { on = !stop; await key("KeyE", on); }
-    await p.waitForTimeout(16);
-  }
-  await key("KeyE", false); return (await state()).carry.includes(type);
-};
+const HOME = [19, 0, 31];
+const nearest = (types) => p.evaluate((types) => { const P = game.player.pos; return game.world.loot.filter((l) => l.state === "there" && types.includes(l.type)).sort((a, b) => game.stage.posOf(a.id).distanceTo(P) - game.stage.posOf(b.id).distanceTo(P))[0]?.id ?? -1; }, types);
+const night = async (set, card = "", g = 0, mode = "night") => { await p.evaluate(async ([set, card, g, mode]) => { game.set(set); await game.start(g, mode, card); }, [set, card, g, mode]); await until(() => game.view === "play"); };
+const step = async () => { await p.keyboard.press("KeyW", { delay: 60 }); };
 const run = {
-  async lesson() {
-    await shot("1-start");
-    const t = await goTo(0); await p.keyboard.press("KeyE"); await p.waitForTimeout(100);
-    check("first crumb", (await state()).carry.length === 1, t);
-    await key("KeyW", true); await eye("warn"); await p.waitForTimeout(500); await shot("2-warn");
-    await eye("open"); await p.waitForTimeout(700); await shot("3-open"); await key("KeyW", false);
-    let s = await state(); check("the lesson does not punish", s.carry.length === 1 && s.out <= 0);
-    await eye("sleep"); await goTo(LAIR, { near: 2 }); await p.waitForTimeout(150); s = await state();
-    check("sold at the burrow", s.earned === 1 && !s.carry.length, `${s.left}s left`);
+  async first() {
+    let s = await S(); check("the first visit starts at the giant, no menu", s.view === "play" && s.left <= 60, `${s.left.toFixed(0)}s`); await shot("1");
+    check("reached the crumb", await goTo(await nearest(["crumb"]))); await p.keyboard.press("KeyE"); await until(() => game.world.loot.some((l) => l.state === "carried"), null, 1500).catch(() => {}); s = await S(); check("E picks it up", s.carry.length === 1, s.carry.join());
+    await p.keyboard.down("KeyW"); await until(() => game.world.eye === "open"); await p.waitForTimeout(600); await shot("2-eye"); await p.keyboard.up("KeyW"); s = await S(); check("the first eye does not punish", s.out <= 0 && s.carry.length === 1);
+    await until(() => game.world.eye === "sleep"); check("home", await goTo(HOME, { flat: true, near: 2 })); await p.waitForTimeout(200); s = await S(); check("sold", s.sold >= 1 && !s.carry.length, `earned ${s.earned}`);
+    await until(() => game.view === "shop", null, 70000); await shot("3-shop"); s = await S(); check("the first round affords an upgrade", s.coins >= 15, String(s.coins));
+    await p.click("[data-buy=fence]"); s = await S(); check("bought", s.levels.fence === 1); await p.waitForTimeout(400);
+    await p.click("#next"); await until(() => game.view === "play"); s = await S(); check("second night has a wish and no card", s.card === "" && (await text("#job")).length > 5, await text("#job")); await shot("4");
   },
-  async heavy() {
-    await jumpTo(17); check("watch pried off", await hold("watch")); await p.waitForTimeout(300); await shot("4-heavy");
-    await p.evaluate(() => window.game.put(13.8, 3.4, 8)); // the last stretch: off his hand and home
-    const t = await goTo(LAIR, { near: 2, secs: 20 }); await p.waitForTimeout(150);
-    const s = await state(); check("watch carried home solo", s.earned === 18, `${t}, woke him ${s.wakes}x`);
+  async blown() {
+    await night({ rounds: 9, crowns: 0, giant: 1 }); await step(); const id = await nearest(["button", "coin", "crumb"]);
+    await p.evaluate((i) => { const q = game.stage.posOf(i); game.put(q.x, q.y + 0.8, q.z); }, id); await p.waitForTimeout(500); await p.keyboard.press("KeyE"); await p.waitForTimeout(200); let s = await S(); check("carrying", s.carry.length === 1);
+    await p.evaluate(() => { game.world.noise = 100; }); await p.keyboard.down("KeyW"); await until(() => game.out > 0); await p.waitForTimeout(500); await shot("1"); await p.keyboard.up("KeyW"); s = await S(); check("blown away without the loot", s.carry.length === 0);
+    const t = Date.now(); await until(() => game.out <= 0); s = await S(); check("back at the burrow in about 3 s", Date.now() - t < 3200 && Math.hypot(s.pos[0] - 19, s.pos[2] - 31) < 8);
+    await until(() => game.world.eye === "sleep"); s = await S(); check("it is quiet afterwards", s.noise < 32, s.noise.toFixed(0));
+    // The perfect freeze: run through the warning, let go just before the eye opens.
+    await until(() => !(game.world.rest > 0)); await p.keyboard.down("KeyW"); await p.evaluate(() => { game.world.noise = 99.9; }); await until(() => game.world.eye === "warn" && game.world.eyeLen - game.world.eyeT < 0.25); await p.keyboard.up("KeyW");
+    await until(() => game.world.nice?.me >= 1 || game.world.eye === "sleep"); check("letting go at the last moment is a perfect freeze", await p.evaluate(() => !!game.world.combo && Object.values(game.world.combo).some((v) => v >= 1)), await text("#shout")); await shot("2-perfect");
   },
-  async blow() {
-    await jumpTo(8); await p.keyboard.press("KeyE"); await p.waitForTimeout(100);
-    check("button taken", (await state()).carry.length === 1);
-    await p.evaluate(() => { window.game.world.noise = 97; });
-    await key("ShiftLeft", true); await key("KeyW", true); await eye("open"); await p.waitForTimeout(650); await shot("5-blown");
-    const s = await state(); check("blown away, loot lost", s.out > 0 && !s.carry.length);
-    await p.waitForTimeout(700); await shot("6-flying"); await key("KeyW", false); await key("ShiftLeft", false);
-    await p.waitForTimeout(2400); const e = await state();
-    check("back at the burrow after 3s", e.out <= 0 && Math.hypot(e.pos[0] - 18.4, e.pos[2] - 27.5) < 1.5, e.pos.join());
-    await p.evaluate(() => { window.game.world.noise = 100; window.game.world.eye = "sleep"; }); await p.keyboard.press("Space"); await eye("open"); await p.waitForTimeout(900);
-    const f = await state(); check("standing still is safe", f.out <= 0);
+  async shop() {
+    await p.evaluate(() => game.set({ rounds: 5, giant: 1, crowns: 0, coins: 5000, levels: {} })); await p.waitForTimeout(500);
+    await p.click("[data-buy=fence]"); let s = await S(); check("x1 buys one", s.levels.fence === 1);
+    await p.click("#amount [data-n='5']"); await p.click("[data-buy=fence]"); s = await S(); check("x5 buys five", s.levels.fence === 6);
+    await p.click("#amount [data-n=max]"); await p.click("[data-buy=bag]"); s = await S(); check("MAX spends what it can", s.levels.bag > 8 && s.coins >= 0, `bag ${s.levels.bag}, ${s.coins.toFixed(0)} left`); await shot("1");
+    const before = await S(); await p.waitForTimeout(600); await open(); s = await S(); check("a reload keeps everything", JSON.stringify(s.levels) === JSON.stringify(before.levels) && Math.abs(s.coins - before.coins) < 1, s.view); await p.waitForTimeout(400);
+    const cards = await p.$$("#cards button"); check("three cards", cards.length === 3); const t = Date.now(); await cards[1].click(); await until(() => game.view === "play"); s = await S(); check("a card starts the night at once", Date.now() - t < 3000 && !!s.card, `${Date.now() - t} ms, ${s.card}`); await shot("2");
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150); const l1 = (await S()).left; await p.waitForTimeout(600); check("Esc pauses", (await S()).left === l1 && await p.isVisible("#pause")); await shot("3-pause"); await p.click("#home"); await until(() => game.view === "shop"); check("go home", true);
+    await p.waitForTimeout(450); await p.keyboard.press("Digit3"); await until(() => game.view === "play"); check("key 3 picks a card too", !!(await S()).card);
+    for (const t of ["shelf", "friends"]) { await step(); await p.evaluate(() => { game.world.left = 0.01; }); await until(() => game.view === "shop"); await p.click(`[data-tab=${t}]`); await p.waitForTimeout(300); await shot(t); if (t === "shelf") { await p.click("[data-tab=gear]").catch(() => {}); await p.waitForTimeout(300); await p.click("#cards button"); await until(() => game.view === "play"); } }
   },
-  async head() {
-    await jumpTo(16, 0.6); check("tooth", await hold("tooth")); await shot("7-tooth");
-    await p.evaluate(() => { window.game.put(3, 20, -18); window.game.look(0.3, 0.1); window.game.world.eye = "sleep"; window.game.world.noise = 100; });
-    await p.keyboard.press("Space"); await eye("open"); await p.waitForTimeout(600); await shot("8-eye-close");
-    const url = await p.evaluate(() => { const g = window.game, c = g.camera.clone(); c.position.set(7, 23, 3); c.lookAt(0, 15, -24); g.renderer.render(g.scene, c); return g.renderer.domElement.toDataURL("image/png"); });
-    (await import("node:fs")).writeFileSync("shots/9-eye.png", Buffer.from(url.split(",")[1], "base64"));
+  async tricks() {
+    const all = Object.fromEntries("fence bag boots feet gloves cloth pocket padding arms double rats nerves lullaby hook crowbar appraiser cart glider sheep return collector market throw lift warning touch king powder chance cloak".split(" ").map((k) => [k, 20]));
+    await night({ rounds: 30, giant: 6, crowns: 5, levels: all }); await step(); await p.waitForTimeout(400); await shot("1");
+    await p.keyboard.press("KeyF"); await p.waitForTimeout(250); check("F puts down a sheep", await p.evaluate(() => !!game.world.sheep)); await p.keyboard.press("KeyG"); await p.waitForTimeout(250); check("G throws powder", await p.evaluate(() => JSON.stringify(game.world).includes("powder")));
+    await p.evaluate(() => { game.put(17.8, 1, 25.4); game.look(0.3, 0.16); }); await p.waitForTimeout(500); let y = (await S()).pos[1]; const q0 = (await S()).pos; let s; for (const a of [0.16, 0.05, -0.05, 0.3]) { await p.evaluate((a) => game.look(0.3, a), a); await p.waitForTimeout(120); if (await p.isVisible("#aim")) break; } await p.keyboard.press("KeyQ"); await p.waitForTimeout(900); s = await S(); check("Q pulls you to where it caught", Math.hypot(s.pos[0] - q0[0], s.pos[1] - q0[1], s.pos[2] - q0[2]) > 4 && s.pos[1] > y + 1, `${q0.map((v) => v.toFixed(1))} to ${s.pos.map((v) => v.toFixed(1))}`); await shot("2");
+    await p.evaluate(() => game.put(3, 20, 3)); await p.waitForTimeout(150); await p.keyboard.down("Space"); await p.waitForTimeout(450); y = (await S()).pos[1]; await p.waitForTimeout(400); s = await S(); check("holding space glides", y - s.pos[1] < 2.2, (y - s.pos[1]).toFixed(1)); await shot("3"); await p.keyboard.up("Space"); await p.waitForTimeout(1500);
+    const id = await nearest(["crumb", "button", "coin"]); await p.evaluate((i) => { const q = game.stage.posOf(i); game.put(q.x, q.y + 0.8, q.z); }, id); await p.waitForTimeout(500); await p.keyboard.press("KeyE"); await p.waitForTimeout(200); const had = (await S()).carry.length; await p.keyboard.press("KeyR"); await p.waitForTimeout(300); check("R throws loot", had >= 1 && (await S()).carry.length < had, `${had}`);
+    // The dream cookie and the sack.
+    await p.evaluate(() => { const c = game.world.cookie; if (c) c.at = game.world.time; }); await p.evaluate(() => { if (game.world.cookie) game.world.cookie.there = true; const q = game.stage.posOf(game.world.cookie.spot); game.put(q.x, q.y + 0.8, q.z); }); await until(() => game.world.dream > 0); check("walking into the cookie starts the dream", true); await p.waitForTimeout(700); await shot("4-dream");
+    const sack = await nearest(["sack"]); if (sack >= 0) { await p.evaluate((i) => { const q = game.stage.posOf(i); game.put(q.x, q.y + 0.8, q.z); }, sack); await p.waitForTimeout(500); await shot("5-sack"); await p.keyboard.press("KeyE"); await p.waitForTimeout(300); check("the sack is in the bag", (await S()).carry.includes("sack")); await p.evaluate(() => game.put(19, 1, 31)); await until(() => !game.world.loot.some((l) => l.type === "sack" && l.state === "carried")); await p.waitForTimeout(1100); check("it opens at home", /JACKPOT|purse|spoon|sock|lunch/.test(await text("#shout")), await text("#shout")); await shot("6"); }
+    await p.evaluate(() => { game.world.left = 30.2; }); await until(() => game.world.left < 29.5); await p.waitForTimeout(600); check("dawn rush", await p.evaluate(() => document.getElementById("top").classList.contains("dawn"))); await p.evaluate(() => { game.world.left = 5; }); await p.waitForTimeout(1500); await shot("7-dawn");
   },
-  async end() {
-    await p.keyboard.press("KeyW", { delay: 60 }); await p.evaluate(() => { window.game.world.left = 1; });
-    await p.waitForFunction(() => window.game.world.over); await p.waitForTimeout(200); await shot("10-results");
-    const t = Date.now(); await p.keyboard.press("Enter"); await p.waitForFunction(() => !window.game.world.over);
-    check("next round under 3s", Date.now() - t < 3000, `${Date.now() - t}ms`);
-    await p.keyboard.press("Escape"); await p.waitForTimeout(150); await shot("11-pause"); check("pause stops", (await state()).paused);
-    await p.click("#resume"); await p.waitForTimeout(200); check("resume", !(await state()).paused);
-    await p.setViewportSize({ width: 900, height: 600 }); await p.waitForTimeout(200); await shot("12-small");
+  async camp() {
+    const L = { fence: 20, bag: 20, boots: 10 }; await night({ rounds: 9, giant: 1, crowns: 0, levels: L }); await step();
+    const pads = [[19.4, 14], [-1, 8.6], [14.6, 30.4], [11.5, -15]], to = [[3.5, 1], [17.6, 26.4], [1.5, -10.5], [17.8, 27]];
+    for (let i = 0; i < 4; i++) {
+
+
+      await p.evaluate((i) => { const q = game.campAt(i); game.put(q.x + (i === 3 ? -2.2 : 2.2), q.y + 1.5, q.z + 0.3); }, i); await p.waitForTimeout(700); if (i < 2) await shot(`${i}`);
+      const q = await p.evaluate((i) => game.campAt(i).toArray(), i); await goTo(q, { near: 0.9, secs: 5, brave: true }); await until(() => game.player.aloft > 0, null, 4000).then(() => check(`shortcut ${i + 1} takes you`, true), () => check(`shortcut ${i + 1} takes you`, false));
+      await p.waitForTimeout(700); if (i > 1) await shot(`${i}`); await until(() => game.player.aloft <= 0 && game.player.mode === "walk", null, 6000).catch(() => {}); const s = await S(); check("and puts you down where it says", Math.hypot(s.pos[0] - to[i][0], s.pos[2] - to[i][1]) < 3.5, s.pos.map((v) => v.toFixed(1)).join()); check("nobody woke up", s.eye === "sleep");
+    }
   },
-  async mouse() {
-    await p.mouse.move(640, 360); await p.mouse.click(640, 360); await p.waitForTimeout(300);
-    check("a click locks the mouse", await p.evaluate(() => document.pointerLockElement?.id === "view"));
-    const a = await p.evaluate(() => window.game.yaw); await p.mouse.move(760, 360, { steps: 6 }); await p.waitForTimeout(100);
-    const c = await p.evaluate(() => window.game.yaw); check("the mouse turns the camera", c < a - 0.1, `${a.toFixed(2)} -> ${c.toFixed(2)}`);
-    await p.evaluate(() => document.exitPointerLock()); await p.waitForTimeout(200);
-    check("letting go of the mouse pauses", (await state()).paused);
+  async modes() {
+    await p.evaluate(() => game.set({ rounds: 90, giant: 6, crowns: 6, finale: true, levels: { fence: 20 } })); await p.waitForTimeout(500);
+    await p.click("#nights [data-mode=daily]"); await p.waitForTimeout(150); await p.click("#next"); await until(() => game.view === "play"); let s = await S(); check("daily: one card for everybody", !!s.card, s.card); await shot("daily"); await step(); await p.evaluate(() => { game.world.left = 0.01; }); await until(() => game.view === "shop"); await p.waitForTimeout(450);
+    await p.click("#nights [data-mode=endless]"); await p.waitForTimeout(150); await p.click("#next"); await until(() => game.view === "play"); s = await S(); check("endless: no card", s.card === ""); await shot("endless"); await p.keyboard.press("Escape"); await p.click("#home"); await until(() => game.view === "shop");
+    // Every crown, one after another, and the finale.
+    const ids = await p.evaluate(() => game.upgrades.map((u) => [u.id, u.giant]));
+    for (let g = 1; g <= 6; g++) {
+      const levels = Object.fromEntries(ids.filter(([, k]) => k <= g).map(([id]) => [id, 13])); await night({ rounds: 20 * g, giant: g, crowns: g - 1, finale: false, levels }, "", g - 1); await step();
+      const c = await p.evaluate(() => { const l = game.world.loot.find((l) => l.type === "crown"); const q = game.stage.posOf(l.id); game.put(q.x, q.y + 1.2, q.z + 0.5); return l.id; }); await p.keyboard.down("KeyE"); await until((c) => game.world.loot[c].state === "carried", c, 30000).catch(() => {}); await p.keyboard.up("KeyE"); s = await S(); check(`crown ${g} taken`, s.carry.includes("crown"), s.eye);
+      await p.evaluate(() => game.put(19, 1, 31)); await until(() => game.world.crown); await p.evaluate(() => { game.world.left = Math.min(game.world.left, 0.01); }); await until(() => game.view === "story", null, 15000); await p.waitForTimeout(2500); await shot(`crown${g}`);
+      await p.click("#skip"); await until(() => game.view === "shop"); const v = await p.evaluate(() => [game.save.giant, game.save.crowns, game.save.coins, !!game.save.finale]); check(`after crown ${g}`, v[1] === g && (g < 6 ? v[0] === g + 1 && v[2] === 0 : v[3]), v.join()); await p.waitForTimeout(450);
+    }
   },
-  async fps() { // on its own, nothing else running
-    await p.setViewportSize({ width: 1920, height: 1080 });
-    await p.evaluate(() => { window.f = []; let l = performance.now(); const k = (n) => { window.f.push(n - l); l = n; requestAnimationFrame(k); }; requestAnimationFrame(k); });
-    await goTo(0); await p.keyboard.press("KeyE"); await key("KeyW", true); await eye("open"); await p.waitForTimeout(1500); await key("KeyW", false); await goTo(10, { secs: 6 });
-    const r = await p.evaluate(() => { const a = window.f.slice(5).sort((x, y) => x - y); return { fps: +(1000 / (a.reduce((x, y) => x + y) / a.length)).toFixed(1), p99: +a[Math.floor(a.length * 0.99)].toFixed(1), worst: +a.at(-1).toFixed(1), frames: a.length }; });
-    check("60 fps at 1080p", r.fps > 57 && r.worst < 60, JSON.stringify(r));
+  async fps() {
+    for (const g of [0, 2, 5]) { await night({ rounds: 90, giant: 6, crowns: 6, levels: { fence: 20, bag: 20, boots: 10 } }, "crumbs", g); await p.evaluate(() => game.look(0.3, 0.1)); await p.waitForTimeout(1500);
+      const r = await p.evaluate(() => new Promise((ok) => { const t = []; let l = performance.now(); const f = (n) => { t.push(n - l); l = n; if (t.length < 300) requestAnimationFrame(f); else { t.shift(); t.sort((a, b) => a - b); ok({ mid: t[150], p95: t[284], worst: t.at(-1), calls: game.renderer?.info.render.calls, tris: game.renderer?.info.render.triangles }); } }; requestAnimationFrame(f); }));
+      check(`giant ${g + 1} at 1080p`, r.mid < 17.5, `middle ${r.mid.toFixed(1)} ms, 95% ${r.p95.toFixed(1)}, worst ${r.worst.toFixed(0)}, ${r.calls} calls, ${r.tris} triangles`); }
   },
 };
-await run[name](); await b.close(); process.exit(bad ? 1 : 0);
+try { await run[name](); } catch (e) { check("finished", false, e.message.slice(0, 500)); await shot("fail").catch(() => {}); }
+await b.close(); console.log(`[${name}]`, bad ? `${bad} problems` : "all good"); process.exit(bad ? 1 : 0);

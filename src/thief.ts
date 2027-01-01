@@ -94,7 +94,7 @@ export class Thief {
     if (at("pocket", 10)) for (let i = 0; i < 4; i++) add(H, sph(0.045, 8, 6).scale(1, 1, 0.4), mat(0x4fb85a, { emissive: 0x1f6a2a, emissiveIntensity: 0.4 }), -0.23 + Math.cos(i * 1.57) * 0.045, 0.16 + Math.sin(i * 1.57) * 0.045, 0.14);
     if (at("appraiser", 15)) { add(H, new THREE.TorusGeometry(0.095, 0.016, 8, 20), au, 0.095, 0.055, 0.3); add(H, new THREE.CylinderGeometry(0.006, 0.006, 0.24, 4), au, 0.18, -0.06, 0.27); }
     if (at("chance", 5)) { const f = add(H, new THREE.ConeGeometry(0.06, 0.42, 6).scale(1, 1, 0.3), at("chance", 15) ? au : mat(0x6fd0f0), 0.22, 0.28, -0.06, -0.4, 0, -0.5); f.castShadow = false; }
-    if (at("nerves", 10)) H.add(halo(0x7fc8ff, 1.4, 0.3));
+    if (at("nerves", 10)) H.add(halo(0x7fc8ff, 1.2, 0.22));
 
     // bag
     const bag = at("bag", 20) ? au : mat(at("bag", 15) ? 0x8c2f5a : at("cloth", 15) ? 0xd9b26a : 0xb98f5c, { roughness: at("cloth", 15) ? 0.35 : 1 });

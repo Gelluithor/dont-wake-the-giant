@@ -3,7 +3,7 @@ import { builtBy, CAMP } from "../shared/camp.ts";
 import { CARD, dailyCard, deal, modsOf, suits } from "../shared/cards.ts";
 import { jobText } from "../shared/jobs.ts";
 import { DREAM, LOOT, MOVE, NOISE, PLACES, QUIRK, TEAM_REACH } from "../shared/config.ts";
-import { ECONOMY, UPGRADE, coinsFor, giantLevels, has, levelOf, quote, short } from "../shared/economy.ts";
+import { ECONOMY, UPGRADE, UPGRADES, coinsFor, giantLevels, has, levelOf, quote, short } from "../shared/economy.ts";
 import { CURIOS } from "../shared/curios.ts";
 import { GIANTS } from "../shared/giants.ts";
 import { DAILY_LEVELS, NO_PERKS, perksOf } from "../shared/perks.ts";
@@ -25,7 +25,7 @@ import { loadSettings, saveSettings } from "./settings.ts";
 import { Sound } from "./audio.ts";
 import { Story, wipe } from "./story.ts";
 import { mood, present } from "./paint.ts";
-import { board, drawCamp, setCamp } from "./camp.ts";
+import { board, campAt, drawCamp, setCamp } from "./camp.ts";
 import { drawCharm } from "./charm.ts";
 import { COLORS, Thief } from "./thief.ts";
 import * as stage from "./stage.ts";
@@ -114,7 +114,7 @@ function finish(wentHome = false) {
   if (w.extras && w.mode !== "endless" && w.jobs.length) { const done = w.jobs.length - (w.job ? 1 : 0); if (done) extra += `<p>${done === 1 ? "One wish of the fence" : `${done} wishes of the fence`} came true.</p>`; }
   if (found.length) extra += `<p class="new">New on the shelf: ${found.map((i) => CURIOS[i].name).join(", ")}.</p>`;
   const crowned = w.crown && s.crowns === w.giant && giantLevels(s.levels, w.giant + 1) >= ECONOMY.crownLevels;
-  tally = `<h1>${title}</h1><div class="big coin">${short(gained)}</div><p>${sold ? `${sold} ${sold === 1 ? "piece" : "pieces"} sold, best trip ${short(w.best * rate())}.` : "Nothing sold. Bring loot to the burrow before the clock runs out."}</p>${tutorial ? "<p>Spend it. Then go back for more.</p>" : ""}${extra}`;
+  tally = `<h1>${title}</h1><div class="big coin">${short(Math.ceil(gained))}</div><p>${sold ? `${sold} ${sold === 1 ? "piece" : "pieces"} sold, best trip ${short(Math.ceil(w.best * rate()))}.` : "Nothing sold. Bring loot to the burrow before the clock runs out."}</p>${tutorial ? "<p>Spend it. Then go back for more.</p>" : ""}${extra}`;
   if (crowned) {
     s.crowns++; if (s.crowns < 6) { s.giant = s.crowns + 1; s.coins = 0; pick = s.giant - 1; tally = `<h1>Say hello to ${GIANTS[s.giant - 1].name}</h1><p>Your old coins are crumbs down here, so you start from nothing. Your gear stays, and his loot is worth five times as much.</p>`; }
     else { s.finale = true; tally = "<h1>Every crown is yours</h1><p>Endless raids are open: no dawn, three strikes, and he sleeps lighter by the hour.</p>"; }
@@ -386,7 +386,7 @@ function tick() {
 const marks = new Map<string, { el: HTMLElement; used: boolean }>();
 function mark(key: string, cls: string, text: string, p: THREE.Vector3, lift: number, clamp: boolean) {
   let m = marks.get(key); if (!m) { m = { el: document.createElement("div"), used: true }; $("marks").append(m.el); marks.set(key, m); }
-  m.used = true; _n.copy(p).setY(p.y + lift).project(camera); const back = _n.z > 1, off = back || Math.abs(_n.x) > 0.92 || Math.abs(_n.y) > 0.8;
+  m.used = true; _n.copy(p).setY(p.y + lift).project(camera); const back = _n.z > 1, off = back || Math.abs(_n.x) > 0.92 || Math.abs(_n.y) > 0.72;
   if (off && !clamp) { m.el.style.display = "none"; return; }
   let x = _n.x, y = _n.y; if (off) { if (back) { x = -x; y = -Math.abs(y) - 0.3; } const k = Math.max(Math.abs(x) / 0.92, Math.abs(y) / 0.72); if (k > 1 || back) { x /= Math.max(k, 0.01); y /= Math.max(k, 0.01); } }
   m.el.style.display = ""; m.el.className = cls; if (m.el.textContent !== text) m.el.textContent = text; m.el.style.transform = `translate(${((x + 1) * 50).toFixed(2)}vw, ${((1 - y) * 50).toFixed(2)}vh) translate(-50%, -100%)`;
@@ -443,7 +443,7 @@ function drawNight(dt: number, t: number) {
   stage.drawLoot(world, dt, t, (id) => (id === session.me ? thief.hands : others.get(id)?.thief.hands ?? null), false);
   let eyeOn = outT > 0 ? thief.joints[0] : at; const seen = world.caught.find((id) => id !== session.me); if (seen && !world.caught.includes(session.me)) eyeOn = others.get(seen)?.thief.joints[0] ?? eyeOn;
   stage.drawFace(world, dt, t, eyeOn, ps.roll); stage.drawAnimals(world, dt, t, levelOf(save().levels, "sheep"));
-  drawCamp(t, dt); stage.drawCookie(world, dt, t); mood.value += ((isDawn(world) ? 0.55 * (1 - world.left / 30) + 0.15 : 0) - mood.value) * Math.min(1, dt * 2);
+  drawCamp(t, dt); stage.drawCookie(world, dt, t); mood.value += ((isDawn(world) ? 0.3 * (1 - world.left / 30) + 0.1 : 0) - mood.value) * Math.min(1, dt * 2);
   const pop = drawCharm(t, dt, breathCurve(world.breath), world.eye === "sleep" ? 1 : 0); if (pop) fx.burst(pop, 26, 0xc9ecff, 5, undefined, 0.6, 6, 0.22);
   stage.drawRats(dt, t, { n: load.heavy && outT <= 0 ? +has(save().levels, "lift", 5) + +has(save().levels, "lift", 15) : 0, at, dir: player.facing, speed: player.vel.length() });
   stage.drawRope(player.hooked ? thief.joints[4] : null, player.hooked, has(save().levels, "hook", 10));
@@ -542,7 +542,7 @@ if (import.meta.env.DEV) {
   });
   Object.assign(window, { game: {
     get world() { return world; }, get view() { return view; }, get save() { return save(); }, get out() { return outT; }, get paused() { return paused; }, get yaw() { return yaw; }, get room() { return room; }, get perks() { return perks; }, get loading() { return loading; }, get reports() { return reports; },
-    player, thief, camera, renderer, scene, others, get loot() { return stage.pieces; }, look(y: number, p: number) { yaw = y; pitch = p; }, put(x: number, y: number, z: number) { player.pos.set(x, y, z); player.prev.copy(player.pos); player.vel.set(0, 0, 0); player.mode = "air"; player.riding = false; },
+    player, thief, camera, renderer, scene, others, stage, campAt, upgrades: UPGRADES, get loot() { return stage.pieces; }, look(y: number, p: number) { yaw = y; pitch = p; }, put(x: number, y: number, z: number) { player.pos.set(x, y, z); player.prev.copy(player.pos); player.vel.set(0, 0, 0); player.mode = "air"; player.riding = false; },
     set(o: object) { Object.assign(save(), o); keeper.keep(); pick = save().giant - 1; openShop(); }, start, buy, openShop, redraw, NOISE, TEAM_REACH, headToWorld, groundHeight,
   } });
 }

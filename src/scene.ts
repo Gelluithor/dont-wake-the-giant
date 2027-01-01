@@ -67,7 +67,7 @@ const mesh = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D
 export const glowTexture = (() => {
   const c = document.createElement("canvas"); c.width = c.height = 64;
   const x = c.getContext("2d")!, g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, "#fff"); g.addColorStop(0.25, "#fff9"); g.addColorStop(1, "#fff0"); x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  for (let i = 0; i <= 12; i++) g.addColorStop(i / 12, `rgba(255,255,255,${((1 - i / 12) ** 3).toFixed(3)})`); x.fillStyle = g; x.fillRect(0, 0, 64, 64);
   return new THREE.CanvasTexture(c);
 })();
 export const halo = (c: number, size: number, opacity = 0.6) => {
