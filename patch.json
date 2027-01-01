@@ -1,7 +1,7 @@
 {
   "project": "gelluithor/dont-wake-the-giant",
   "version": "0.2.0",
-  "channel": "private",
+  "channel": "public",
   "files": "dist",
   "recipe": {
     "players": {

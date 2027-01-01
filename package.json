@@ -6,7 +6,7 @@
   "description": "Tiny thieves rob an enormous sleeping giant. A co-op incremental heist for 1-4 players.",
   "scripts": {
     "dev": "vite --port 5180",
-    "build": "tsc --noEmit && vite build && npm run server",
+    "build": "tsc --noEmit && vite build && npm run server && node tools/release.ts",
     "test": "node --test test/*.test.ts",
     "server": "vite build --config vite.server.ts"
   },
