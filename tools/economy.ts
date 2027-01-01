@@ -5,7 +5,7 @@ import type { Levels } from "../shared/economy.ts";
 export function simulate(rate: number) {
   const levels: Levels = {}, rounds: number[] = [];
   let coins = 0, gap = 0, worst = 0, giant = 1, total = 0, bought = 0;
-  const skill = () => UPGRADES.reduce((m, u) => ("CDE".includes(u.tier) ? m * (1 + ECONOMY.skillPerLevel * (levels[u.id] ?? 0)) : m), 1);
+  const skill = () => { const [a, b, c] = ECONOMY.measured[giant - 1], k = Math.min(1, giantLevels(levels, giant) / ECONOMY.crownLevels); return k < 0.5 ? a + (b - a) * k * 2 : b + (c - b) * (k * 2 - 1); };
   const offer = () => UPGRADES.filter((u) => u.giant <= giant && (levels[u.id] ?? 0) < ECONOMY.maxLevel).map((u) => ({ u, cost: price(u, levels[u.id] ?? 0) })).sort((a, b) => a.cost - b.cost)[0];
   while (bought < 600 && total < 2000) {
     total++; rounds[giant - 1] = (rounds[giant - 1] ?? 0) + 1;

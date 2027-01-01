@@ -70,7 +70,7 @@ export class Sound {
     const t = this.ctx.currentTime;
     const inhale = phase < 0.55;
     const env = Math.sin(Math.PI * (inhale ? phase / 0.55 : (phase - 0.55) / 0.45));
-    this.snoreGain.gain.setTargetAtTime(asleep ? env * (inhale ? 0.5 : 0.24) : 0, t, 0.05);
+    this.snoreGain.gain.setTargetAtTime(asleep ? env * (inhale ? 1.9 : 0.85) : 0, t, 0.05);
     this.snoreFilter.frequency.setTargetAtTime(inhale ? 130 + env * 130 : 420 - env * 160, t, 0.05);
     this.tensionGain.gain.setTargetAtTime(open ? 0.05 : 0, t, open ? 0.05 : 0.15);
     if (noise > 60 && asleep) {
@@ -102,15 +102,15 @@ export class Sound {
     s.connect(f).connect(g).connect(this.out); s.start(t, Math.random()); s.stop(t + len + 0.02);
   }
 
-  step(loud: number) { this.hiss(700 + Math.random() * 300, 220, 0.07, 0.04 + loud * 0.2); }
-  jump() { this.tone(260, 480, 0.12, 0.1); }
+  step(loud: number) { this.hiss(700 + Math.random() * 300, 220, 0.08, 0.12 + loud * 0.45); }
+  jump() { this.tone(260, 480, 0.12, 0.2); }
   land(k: number) { this.tone(120, 45, 0.2, 0.15 + k * 0.5, "sine"); this.hiss(500, 120, 0.15, 0.1 + k * 0.3); }
-  pick(count: number) { const f = 440 * 2 ** (Math.min(12, count * 2) / 12); this.tone(f, f, 0.09, 0.18); this.tone(f * 1.5, f * 1.5, 0.16, 0.18, "triangle", 0.07); }
-  pry() { this.tone(150 + Math.random() * 90, 90, 0.09, 0.14, "sawtooth"); }
+  pick(count: number) { const f = 440 * 2 ** (Math.min(12, count * 2) / 12); this.tone(f, f, 0.09, 0.26); this.tone(f * 1.5, f * 1.5, 0.16, 0.24, "triangle", 0.07); }
+  pry() { this.tone(150 + Math.random() * 90, 90, 0.09, 0.24, "sawtooth"); }
   sell(count: number) {
     for (let i = 0; i < Math.min(10, count + 2); i++) {
       const f = 880 * 2 ** ([0, 4, 7, 12, 16, 19, 24, 28, 31, 36][i] / 12);
-      this.tone(f, f, 0.14, 0.13, "triangle", i * 0.055);
+      this.tone(f, f, 0.16, 0.22, "triangle", i * 0.055);
     }
   }
   /** The grunt: a rising growl that lasts as long as the warning. */
@@ -123,7 +123,7 @@ export class Sound {
   blow() { this.hiss(260, 1300, 1.3, 0.9, 0.7, 0.16); this.hiss(90, 300, 1.1, 0.6, 0.7, 0.1, "lowpass"); this.tone(900, 180, 1.4, 0.12, "sine", 0.15); }
   gold() { [1319, 1568, 1976, 2637, 3136].forEach((f, i) => this.tone(f, f, 0.35, 0.1, "sine", i * 0.06)); }
   curio() { [523, 659, 784, 988, 1175].forEach((f, i) => this.tone(f, f, 0.5, 0.1, "triangle", i * 0.09)); }
-  buy(n: number) { const f = 392 * 2 ** (Math.min(20, n) / 24); this.tone(f, f, 0.1, 0.16, "square"); this.tone(f * 1.5, f * 1.5, 0.18, 0.14, "triangle", 0.06); this.hiss(3000, 5000, 0.1, 0.06); }
+  buy(n: number) { const f = 392 * 2 ** (Math.min(20, n) / 24); this.tone(f, f, 0.1, 0.24, "square"); this.tone(f * 1.5, f * 1.5, 0.18, 0.14, "triangle", 0.06); this.hiss(3000, 5000, 0.1, 0.06); }
   milestone() { [392, 523, 659, 784, 1047].forEach((f, i) => { this.tone(f, f, 0.4, 0.15, "triangle", i * 0.08); this.tone(f * 2, f * 2, 0.3, 0.05, "sine", i * 0.08 + 0.03); }); }
   no() { this.tone(170, 120, 0.16, 0.16, "square"); }
   click() { this.tone(520, 430, 0.05, 0.09); }
@@ -137,7 +137,7 @@ export class Sound {
   puff() { this.hiss(900, 300, 0.3, 0.3, 0.7, 0.03); }
   powder() { [1568, 1319, 1047, 784, 659].forEach((f, i) => this.tone(f, f * 0.98, 0.5, 0.08, "sine", i * 0.1)); this.puff(); }
   dodge() { this.tone(300, 1200, 0.18, 0.2, "sine"); this.tone(1200, 1200, 0.3, 0.1, "triangle", 0.14); }
-  emote(n: number) { const f = [660, 440, 880, 520, 760, 350][n] ?? 600; this.tone(f, f * 1.3, 0.1, 0.12, "triangle"); this.tone(f * 1.3, f * 1.1, 0.12, 0.1, "triangle", 0.09); }
+  emote(n: number) { const f = [660, 440, 880, 520, 760, 350][n] ?? 600; this.tone(f, f * 1.3, 0.1, 0.24, "triangle"); this.tone(f * 1.3, f * 1.1, 0.12, 0.2, "triangle", 0.09); }
   /** Something far bigger than him breathes out, beyond the hills. */
   omen() { this.hiss(60, 95, 3.4, 0.75, 1, 1.5, "lowpass"); this.tone(38, 27, 3.2, 0.5, "sawtooth"); this.tone(57, 41, 3, 0.25, "sine", 0.1); }
   fanfare() { [[392, 0], [392, 0.16], [392, 0.32], [523, 0.48], [659, 0.8], [587, 1.0], [659, 1.2], [784, 1.45]].forEach(([f, d]) => { this.tone(f, f, 0.45, 0.16, "sawtooth", d); this.tone(f / 2, f / 2, 0.5, 0.14, "triangle", d); }); }

@@ -11,7 +11,7 @@ import { Player } from "../src/player.ts";
 
 export interface Night { value: number; crown: boolean; wakes: number; caught: number; sold: number; picked: string[]; world: World; stuck: number; quirks: number; jobs: number }
 const DT = 1 / 60;
-export function playNight(o: NewWorld & { perks1?: Perks; want?: string; only?: number; skill?: number; seconds?: number }): Night {
+export function playNight(o: NewWorld & { perks1?: Perks; want?: string; only?: number; skill?: number; seconds?: number; careless?: boolean }): Night {
   const g = o.giant ?? 0; setBody(g); setPose({ breath: 0, roll: 0, legL: 0, legR: 0 });
   const spots = placeSpots(), perks = o.perks1 ?? NO_PERKS, skill = o.skill ?? 1;
   const w = createWorld({ ...o, perks: { a: perks } }), p = new Player(); p.perks = perks; const night = modsOf(w.card); p.night.gravity = night.gravity;
@@ -19,7 +19,7 @@ export function playNight(o: NewWorld & { perks1?: Perks; want?: string; only?: 
   let rnd = (o.seed ?? 1) * 7919 + 1; const rand = () => (rnd = (rnd * 16807) % 2147483647) / 2147483647;
   const at = spots.map((s) => s.rest.clone()), skip = new Map<number, number>();
   const n: Night = { value: 0, crown: false, wakes: 0, caught: 0, sold: 0, picked: [], world: w, stuck: 0, quirks: 0, jobs: 0 };
-  let out = 0, goal = -1, best = 1e9, since = 0, detour = 0, side = 1, react = 0, calm = false, tries = 0;
+  let human = 0.35, out = 0, goal = -1, best = 1e9, since = 0, detour = 0, side = 1, react = 0, calm = false, tries = 0;
   while (!w.over && !(o.only !== undefined && w.sold)) {
     const ps = poseOf(w); setPose({ breath: breathCurve(w.breath), roll: ps.roll, legL: ps.legL, legR: ps.legR });
     spots.forEach((s, i) => (s.fixed ? at[i].copy(s.rest) : toNow(s.rest, at[i])));
@@ -28,7 +28,8 @@ export function playNight(o: NewWorld & { perks1?: Perks; want?: string; only?: 
     if (out > 0) { if ((out -= DT) <= 0) p.reset(); }
     const danger = w.eye === "warn" || w.eye === "open";
     react = danger ? react + DT : 0;
-    const freeze = danger && react > 0.35 / skill;
+    if (w.eye === "sleep") human = (0.27 + 0.55 * rand() ** 2) / skill; // mostly quick, now and then half asleep
+    const freeze = danger && react > human;
     // Noisy? Creep, and wait a little when it is really bad.
     if (w.noise > 78) calm = true; else if (w.noise < 45) calm = false;
     // Choose: go home when the night ends, when the bag is good, or when hauling something heavy.
@@ -63,14 +64,14 @@ export function playNight(o: NewWorld & { perks1?: Perks; want?: string; only?: 
     if (!freeze && !near) { if (d < best - 0.05) { best = d; since = 0; } else since += DT; }
     if (since > 1.1 && detour <= 0) { side = rand() > 0.5 ? 1 : -1; detour = 0.5 + rand() * 1.2; since = 0; best = d + 3; if (going && ++tries > 14) { skip.set(goal, w.time + 40); goal = -1; tries = 0; n.stuck++; } }
     detour -= DT;
-    const wait = freeze || (w.noise > 90 && !late) || (w.quirk.on === "act" && o.giant === 1) || (w.quirk.on === "build" && o.giant === 1);
+    const wait = freeze || (w.noise > 90 && !late && !o.careless) || (w.quirk.on === "act" && o.giant === 1) || (w.quirk.on === "build" && o.giant === 1);
     const yaw = Math.atan2(p.pos.x - tgt.x, p.pos.z - tgt.z);
     const walk = !wait && !near && out <= 0;
-    if (out <= 0) p.step(DT, { x: walk && detour > 0 ? side : 0, y: walk ? (detour > 0 ? 0.35 : 1) : 0, run: skill > 1.2 && w.noise < 50, sneak: calm, jump: false, yaw }, load);
+    if (out <= 0) p.step(DT, { x: walk && detour > 0 ? side : 0, y: walk ? (detour > 0 ? 0.35 : 1) : 0, run: !!o.careless || (skill > 1.2 && w.noise < 50), sneak: calm && !o.careless, jump: false, yaw }, load);
     if (worldSdf(p.pos.x, p.pos.y, p.pos.z) < 0.05) throw new Error(`inside the giant at ${p.pos.toArray()}`);
     if (!Number.isFinite(p.pos.x)) throw new Error("lost in space");
     let prying = -1;
-    if (near && !freeze && out <= 0) { tries = 0; if (pryTime(w, "a", w.loot[goal]) > 0) prying = w.noise > 84 ? -1 : goal; else act(w, "a", { k: "grab", loot: goal }, ev); }
+    if (near && !freeze && out <= 0) { tries = 0; if (pryTime(w, "a", w.loot[goal]) > 0) prying = w.noise > 84 && !o.careless ? -1 : goal; else act(w, "a", { k: "grab", loot: goal }, ev); }
     if (out <= 0 && home < LAIR_R && p.pos.y < 3) act(w, "a", { k: "sell", at: "home" }, ev);
     const r: Report = { id: "a", x: p.pos.x, y: p.pos.y, z: p.pos.z, emit: p.emit, bump: p.bump, moving: p.moving, sneaking: p.sneaking, ground: p.mode !== "air" && !p.riding, prying, out: out > 0 };
     step(w, DT, [r], ev);

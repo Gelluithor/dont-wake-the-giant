@@ -29,7 +29,7 @@ const run = async () => {
   if (name === "play") {
     await ev(a, () => { const q = game.loot[0].pos; game.put(q.x, q.y + 0.6, q.z); }); await wait(500); await a.keyboard.press("KeyE"); await until(p2, () => game.world.loot[0].state === "carried"); check("loot is taken for both", await ev(a, () => game.world.loot[0].by === game.room.me));
     await ev(a, () => game.put(20, 1, 30)); await until(a, () => game.world.earned > 0); await until(p2, () => game.world.earned > 0); await wait(300);
-    const pay = await Promise.all([a, p2].map((p) => ev(p, () => game.save.coins))); check("both are paid, each at their own giant", Math.abs(pay[1] / pay[0] - 25 * 1.5) < 0.1, pay.join(" and "));
+    const pay = await Promise.all([a, p2].map((p) => ev(p, () => game.save.coins))); check("both are paid, each at their own giant", Math.abs(pay[1] / pay[0] - 25 * 1.5 * 1.41) < 0.3, pay.join(" and "));
     // he wakes: a stands, b runs
     await ev(a, () => { game.put(18, 1, 24); }); await ev(p2, () => { game.put(14, 1, 20); game.look(0, 0.2); });
     await p2.keyboard.down("ShiftLeft"); await p2.keyboard.down("KeyW"); let noise = 0; for (let i = 0; i < 90; i++) { noise = await ev(p2, () => { if (Math.hypot(game.player.pos.x - 14, game.player.pos.z - 20) > 3) game.put(14, 1, 20); return game.world.eye; }); if (noise === "open") break; await wait(150); }

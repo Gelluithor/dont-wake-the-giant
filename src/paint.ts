@@ -2,6 +2,9 @@
 // catches the light a little differently. Then the whole picture gets ink lines, glow and paper.
 import * as THREE from "three";
 
+let plain = false;
+/** Without ink, glow and paper: for a graphics card that cannot keep up. */
+export const setPlain = (on: boolean) => { plain = on; };
 const low = (window as { patch?: { quality?: string } }).patch?.quality === "low";
 const rnd = (() => { let s = 4711; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
 
@@ -95,8 +98,14 @@ const size = new THREE.Vector2();
 /** dawn: 0 night, 1 the sun is nearly up. */
 export const mood = page.uniforms.dawn;
 export function present(r: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, lines = 1) {
-  if (low) { r.render(scene, camera); return; }
+  if (low || plain) { r.render(scene, camera); return; }
   r.getDrawingBufferSize(size); if (target.width !== size.x || target.height !== size.y) target.setSize(size.x, size.y);
   page.uniforms.px.value.set(1 / size.x, 1 / size.y).multiplyScalar(Math.max(1, size.y / 900)); page.uniforms.nf.value.set(camera.near, camera.far); page.uniforms.asp.value = size.x / size.y; page.uniforms.ink.value = lines;
   r.setRenderTarget(target); r.render(scene, camera); r.setRenderTarget(null); r.render(flat, flatCam);
+}
+/** Gets every shader ready in the background, for the very target the game draws to. */
+export async function warm(r: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+  if (!low && !plain) r.setRenderTarget(target);
+  const done = r.compileAsync(scene, camera); r.setRenderTarget(null);
+  await Promise.race([done, new Promise((ok) => setTimeout(ok, 12000))]);
 }

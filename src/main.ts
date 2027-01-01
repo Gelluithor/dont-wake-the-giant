@@ -12,7 +12,7 @@ import type { Packet, Seat } from "../shared/room.ts";
 import { canTake, carriedBy, dailyOf, hasHelp, isDawn, loadOf, poseOf, pryTime, ready, valueOf } from "../shared/rules.ts";
 import type { GameEvent, Mode, Report, World } from "../shared/rules.ts";
 import { LAIR, LAIR_R, SPAWN, breathCurve, groundHeight, headToWorld, setPose, time, worldNormal, worldSdf } from "./giant.ts";
-import { aimMoon, applyQuality, camera, followHead, keepUp, lampLight, porch, renderer, resize, scene, showGiant, shown } from "./scene.ts";
+import { aimMoon, applyQuality, camera, followHead, keepUp, lampLight, porch, renderer, resize, rungNow, scene, showGiant, shown, startLight } from "./scene.ts";
 import { Particles } from "./fx.ts";
 import { Hud, $, clock as mmss, drawShop, esc, goals, isTouch, setAppraiser } from "./ui.ts";
 import type { Board, Tab } from "./ui.ts";
@@ -24,7 +24,7 @@ import { Keeper, patchApi } from "./save.ts";
 import { loadSettings, saveSettings } from "./settings.ts";
 import { Sound } from "./audio.ts";
 import { Story, wipe } from "./story.ts";
-import { mood, present } from "./paint.ts";
+import { mood, present, warm } from "./paint.ts";
 import { board, campAt, drawCamp, setCamp } from "./camp.ts";
 import { drawCharm } from "./charm.ts";
 import { COLORS, Thief } from "./thief.ts";
@@ -231,7 +231,7 @@ function onEvent(e: GameEvent) {
   switch (e.k) {
     case "warn": sound.warn(e.len); hud.shout("He's waking up…", "warn", e.len); break;
     case "open": sound.open(); hud.shout(e.sheep ? "RUN! He sees the sheep" : "FREEZE!", e.sheep ? "trick" : "open", 1.3); shake = Math.max(shake, 0.5); break;
-    case "close": sound.close(); break;
+    case "close": sound.close(); if (world.mode !== "endless" && world.wakes > 0 && world.wakes <= 5 && !save().told.includes("lighter")) { save().told.push("lighter"); hud.note("Each time he wakes, he sleeps lighter: everything gets louder. Watch the z's.", 5); } break;
     case "caught": {
       if (!me) { const o = others.get(e.id); if (o) { o.out = 9; o.flown = 0; blow(o.thief, o.thief.joints[1], false); } break; }
       if (e.safe) { hud.note("He saw that! Next time, let go of everything.", 3.5); break; }
@@ -289,6 +289,7 @@ function onEvent(e: GameEvent) {
       if (e.soon) { sound.hicSoon(); break; }
       sound.hic(); hud.shout("HIC!", "trick", 0.6); shake = Math.max(shake, 0.35); stage.hop();
       if (player.riding && outT <= 0 && !player.hooked) player.fling(_v.set(player.vel.x * 0.6, 9, player.vel.z * 0.6), 0.1); break;
+    case "sooner": sound.no(); hud.shout(`Dawn is ${e.secs} s closer`, "warn", 1.5); hud.note("He can hardly sleep any more. Let him rest!", 2.6); break;
     case "slip": if (me) { sound.no(); hud.note("Too hot! It slipped out of your bag.", 1.8); } break;
     case "over": break;
   }
@@ -542,14 +543,14 @@ if (import.meta.env.DEV) {
   });
   Object.assign(window, { game: {
     get world() { return world; }, get view() { return view; }, get save() { return save(); }, get out() { return outT; }, get paused() { return paused; }, get yaw() { return yaw; }, get room() { return room; }, get perks() { return perks; }, get loading() { return loading; }, get reports() { return reports; },
-    player, thief, camera, renderer, scene, others, stage, campAt, sdf: worldSdf, upgrades: UPGRADES, get loot() { return stage.pieces; }, look(y: number, p: number) { yaw = y; pitch = p; }, put(x: number, y: number, z: number) { player.pos.set(x, y, z); player.prev.copy(player.pos); player.vel.set(0, 0, 0); player.mode = "air"; player.riding = false; },
+    player, thief, camera, renderer, scene, others, get rung() { return rungNow(); }, keepUp, stage, campAt, sdf: worldSdf, upgrades: UPGRADES, get loot() { return stage.pieces; }, look(y: number, p: number) { yaw = y; pitch = p; }, put(x: number, y: number, z: number) { player.pos.set(x, y, z); player.prev.copy(player.pos); player.vel.set(0, 0, 0); player.mode = "air"; player.riding = false; },
     set(o: object) { Object.assign(save(), o); keeper.keep(); pick = save().giant - 1; openShop(); }, start, buy, openShop, redraw, NOISE, TEAM_REACH, headToWorld, groundHeight,
   } });
 }
 
 // ---------- here we go ----------
 async function boot() {
-  const wanted = keeper.load(); applyQuality(); resize();
+  const wanted = keeper.load(); applyQuality(); startLight(); resize();
   await wanted; const s = save(), p = patchApi(); pick = s.giant - 1; if (s.color) repaint();
   try { signedIn = !!(await p?.getPlayer()); } catch { /* a guest */ }
   await showGiant(s.giant - 1); stage.furnish(s.levels, s.curios);
@@ -560,7 +561,7 @@ async function boot() {
   view = "shop";
   if (code) { openShop(); await gather("join", code); tab = room ? "gear" : "friends"; if (!room || session !== room) redraw(); }
   else if (s.rounds === 0) await start(0, "night"); else openShop();
-  renderer.compile(scene, camera); last = performance.now(); requestAnimationFrame(frame);
+  await warm(renderer, scene, camera); last = performance.now(); requestAnimationFrame(frame);
   requestAnimationFrame(() => requestAnimationFrame(() => { $("loading").classList.add("done"); setTimeout(() => $("loading").remove(), 500); }));
 }
 boot().catch((e) => { console.error(e); $("loading").innerHTML = "<p>The giant did not load. Reload the page to try again.</p>"; });

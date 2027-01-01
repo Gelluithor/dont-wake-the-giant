@@ -3,7 +3,7 @@ import { GIANTS } from "../shared/giants.ts";
 import { CAMP, builtBy } from "../shared/camp.ts";
 import { CARD, SUIT, suits } from "../shared/cards.ts";
 import type { Card } from "../shared/cards.ts";
-import { COINS_PER_VALUE, LOOT, NOISE } from "../shared/config.ts";
+import { COINS_PER_VALUE, LIGHTER, LOOT, NOISE } from "../shared/config.ts";
 import { jobText } from "../shared/jobs.ts";
 import { CURIOS } from "../shared/curios.ts";
 import { ECONOMY, UPGRADE, UPGRADES, giantLevels, levelOf, price, quote, short } from "../shared/economy.ts";
@@ -50,6 +50,7 @@ export class Hud {
     const cls = w.eye === "warn" ? "warn" : w.eye === "open" ? "open" : v.lit ? "lit" : w.dream ? "dream" : ""; $("vignette").className = cls + (v.calm && cls ? " calm" : "");
     $("tick").style.display = p.warn >= 0.2 ? "block" : "none";
     $("noise").classList.toggle("snore", w.extras && snoring(w) && w.eye === "sleep"); $("top").classList.toggle("dawn", isDawn(w));
+    put($("zs"), w.mode === "endless" ? "" : Array.from({ length: LIGHTER.steps }, (_, i) => `<i class="${i < LIGHTER.steps - w.wakes ? "on" : ""}">z</i>`).join(""));
     const j = w.job; put($("job"), j ? `<small>The fence wishes</small>${esc(jobText(j))}${j.goal > 1 ? `<span>${Array.from({ length: j.goal }, (_, i) => `<i class="${i < j.have ? "on" : ""}"></i>`).join("")}</span>` : ""}` : "");
     const openLeft = w.eye === "open" && p.warn >= 0.3 ? ` Closes in ${Math.max(0, w.eyeLen - w.eyeT).toFixed(1)}` : "";
     put($("sub"), endless ? `${"♥".repeat(Math.max(0, w.lives))}${"♡".repeat(Math.max(0, 3 - w.lives))}  Hour ${w.heat + 1}${openLeft}` : openLeft || (w.dream ? `Sweet dreams: ${Math.ceil(w.dream)}` : "") || (w.wanted.length ? `Wanted tonight: ${w.wanted.map((t) => LOOT[t].name).join(", ")} (x2)` : CARD[w.card]?.name ?? ""));

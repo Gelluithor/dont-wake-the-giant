@@ -14,8 +14,10 @@ export const ECONOMY = {
   lootPerGiant: 5,
   /** A and B: added to the pay per level, from the upgrade's own base. */
   payPerLevel: 0.1,
-  /** C, D and E pay through better play; the simulation counts them as this much. */
-  skillPerLevel: 0.01,
+  /** What a night brings with the gear a player has by then, against the very first one: at the start, middle and crown of each giant. Measured with tools/progress.ts, careful and careless thief averaged. */
+  measured: [[1, 1.25, 1.7], [1.3, 1.8, 1.85], [2.2, 2.3, 2.3], [2.1, 2.15, 2.15], [2.3, 2.5, 2.55], [2.4, 2.45, 2.5]],
+  /** Bodies and hands have their limits, prices do not: what the later giants pay on top, so that progress keeps its pace. */
+  richer: [1, 1.32, 1.41, 2.31, 2.96, 7.23],
   /** Levels (of 100) a giant takes before his crown can be lifted. */
   crownLevels: 60,
   /** The short first round always affords the first upgrade. */
@@ -98,7 +100,7 @@ export function quote(x: Upgrade, level: number, coins: number, want: number | "
 export const payFactor = (l: Levels) =>
   UPGRADES.reduce((m, x) => x.tier === "A" || x.tier === "B" ? m * (1 + ECONOMY.payPerLevel * levelOf(l, x.id)) : m, 1);
 /** From loot value to a player's own coins: their upgrades and their furthest giant (1-6). */
-export const coinsFor = (l: Levels, giant: number) => payFactor(l) * ECONOMY.lootPerGiant ** (giant - 1);
+export const coinsFor = (l: Levels, giant: number) => payFactor(l) * ECONOMY.richer[giant - 1] * ECONOMY.lootPerGiant ** (giant - 1);
 export const giantLevels = (l: Levels, giant: number) =>
   UPGRADES.reduce((s, x) => s + (x.giant === giant ? levelOf(l, x.id) : 0), 0);
 

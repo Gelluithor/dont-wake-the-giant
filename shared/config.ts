@@ -132,7 +132,9 @@ export const PERFECT = { window: 0.38, pay: 0.15, max: 3, afterWake: 10 };
 /** The dream cookie: once a night, somewhere odd. For a while nothing wakes him. */
 export const DREAM = { from: 45, to: 75, seconds: 10, speed: 1.35, again: 90 };
 /** Quiet after a fright, and a rush at the end. */
-export const REST = { seconds: 10, noise: 0.5 };
+export const REST = { seconds: 5, noise: 0.5 };
+/** Every waking leaves him a lighter sleeper: so much more noise from everything, and he looks for longer. Five steps; after that each waking brings the dawn closer by so many seconds. */
+export const LIGHTER = { noise: 0.25, open: 0.25, steps: 5, dawn: 12 };
 export const DAWN = { seconds: 30, pay: 1.5, noise: 1.25 };
 
 export const QUIRK = {

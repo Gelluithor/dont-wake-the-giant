@@ -49,3 +49,8 @@ test("wishes come one after another, can all be granted, and pay once", () => {
   let s = 0, w = world(); while (w.job?.id !== "trip") w = world({ seed: ++s }); const out: GameEvent[] = []; grab(w, 5); act(w, "a", { k: "sell", at: "home" }, out); assert.equal(out.filter((e) => e.k === "job").length, 1); assert.equal(w.jobs.length, 2); assert.ok(w.job && w.job.n === 1); assert.ok(w.earned > out.filter((e) => e.k === "sell").reduce((a, e) => a + (e.k === "sell" ? e.value : 0), 0));
 });
 test("the first night stays simple", () => { const w = createWorld({ tutorial: true, perks: { a: NO_PERKS } }); assert.ok(!w.job && !w.cookie && !w.loot.some((l) => l.type === "sack")); });
+test("five wakings are free, every one after that brings the dawn closer, and the dawn rush still comes", () => {
+  const w = world(), out: GameEvent[] = []; w.left = 95; const at: number[] = [];
+  for (let i = 0; i < 9; i++) { const n = out.length; w.noise = 99.99; w.rest = 0; while (w.eye !== "warn") step(w, 1 / 60, [{ ...still, moving: true, emit: 17 }], out); run(w, 8, {}, out); at.push(out.slice(n).filter((e) => e.k === "sooner").length); if (w.over) break; }
+  assert.deepEqual(at.slice(0, 5), [0, 0, 0, 0, 0]); assert.equal(at[5], 1); assert.equal(out.filter((e) => e.k === "dawn").length, 1);
+});

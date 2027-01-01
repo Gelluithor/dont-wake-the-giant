@@ -206,6 +206,8 @@ export function buildBody(g: number): Body {
     }
     wlocks.push(...both([C([5.9, 15.2, -22.6], [6.6, 12.2, -18.6], 1.5, 0.9, 0.5)]));
     feelBeard.push(C([0, 13, -19.5], [0, cy(-13) + 0.4, -13], 3.4, 1.9, 1.2));
+    // The locks at the jaw can be climbed: the way up to the cheek, the ear and the crown.
+    if (long) feelBeard.push(...both([C([5.6, 15.4, -22.2], [6.3, 11.4, -17.4], 1.4, 1, 1)]));
     parts.push({ mat: MAT.hair, cell: 0.22, prims: wlocks, ghost: true, detail: (x, y, z) => ridge(x * 0.8, z * 0.8, y), coord: (x, _y, z) => x * 1.5 + z * 0.3 });
   }
 

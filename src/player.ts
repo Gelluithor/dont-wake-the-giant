@@ -154,12 +154,18 @@ export class Player {
     const p = this.pos, r = MOVE.radius, n = this.normal;
     const wasAir = this.mode === "air";
     let touching = false;
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 8; k++) {
       const d = worldSdf(p.x, p.y, p.z);
       if (d >= r) break;
       worldNormal(p.x, p.y, p.z, n);
       p.addScaledVector(n, r - d + 0.001);
       touching = true;
+    }
+    // A crease too narrow for him, or one that closes as the giant moves: back out, or up.
+    if (touching && worldSdf(p.x, p.y, p.z) < r * 0.6) {
+      if (worldSdf(this.prev.x, this.prev.y, this.prev.z) >= r * 0.6) p.copy(this.prev);
+      else for (let h = 0.1; h < 12; h += 0.1) if (worldSdf(p.x, p.y + h, p.z) >= r) { p.y += h; break; }
+      this.vel.set(0, 0, 0); before.set(0, 0, 0); worldNormal(p.x, p.y, p.z, n);
     }
     if (!touching && !wasAir) {
       // Stay glued to the surface, unless you run off an edge.

@@ -1,7 +1,7 @@
 // The rules of a night: noise, the eye, loot and every giant's trick. No DOM, no three.js and
 // plain data only: the same code runs on the page (solo) and in patch's game server (co-op).
 import {
-  BREATH_SECONDS, COINS_PER_VALUE, CREW_PAY, DAWN, DREAM, ENDLESS, EYE, GOLD, LOOT, LOST_RESPAWN, MOVE, MULTIPLIER, NOISE,
+  BREATH_SECONDS, COINS_PER_VALUE, CREW_PAY, DAWN, LIGHTER, DREAM, ENDLESS, EYE, GOLD, LOOT, LOST_RESPAWN, MOVE, MULTIPLIER, NOISE,
   PERFECT, PLACES, QUIRK, REST, ROUND_SECONDS, SACK, SPOT_TYPES, TEAM_REACH, TUTORIAL_EYE,
 } from "./config.ts";
 import type { LootType } from "./config.ts";
@@ -141,6 +141,7 @@ export type GameEvent =
   | { k: "dream"; id: string }
   | { k: "dreamEnd" }
   | { k: "dawn" }
+  | { k: "sooner"; secs: number }
   | { k: "hic"; soon: boolean }
   | { k: "slip"; id: string; loot: number }
   | { k: "over" };
@@ -460,6 +461,15 @@ function trick(w: World, dt: number, reports: Report[], out: GameEvent[]): numbe
   return made;
 }
 
+/** How many steps lighter he sleeps tonight. */
+export const lighter = (w: World) => Math.min(LIGHTER.steps, w.wakes);
+
+/** The night loses some seconds, and the dawn rush still begins if it was skipped over. */
+function hurry(w: World, secs: number, out: GameEvent[]) {
+  const was = w.left; w.left = Math.max(1, w.left - secs);
+  if (w.extras && was > DAWN.seconds && w.left <= DAWN.seconds) out.push({ k: "dawn" });
+}
+
 export interface StepOptions { lag?: number }
 export function step(w: World, dt: number, reports: Report[], out: GameEvent[], o: StepOptions = {}) {
   if (w.over) return;
@@ -519,6 +529,7 @@ export function step(w: World, dt: number, reports: Report[], out: GameEvent[], 
 
   made *= card.noise;
   if (w.extras) made *= (snoring(w) ? card.loud : card.hush) * (w.rest ? REST.noise : 1) * (isDawn(w) ? DAWN.noise : 1);
+  if (!endless) made *= 1 + LIGHTER.noise * lighter(w);
   if (w.dream) made = 0;
 
   switch (w.eye) {
@@ -542,7 +553,7 @@ export function step(w: World, dt: number, reports: Report[], out: GameEvent[], 
     case "warn":
       if (w.eyeT >= w.eyeLen) {
         w.eye = "open"; w.eyeT = 0; w.caught = []; w.safe = {}; w.creep = {}; w.judged = false; w.nice = false;
-        w.eyeLen = between(w, [EYE.openMin, EYE.openMax]) + Math.min(1.5, w.heat * ENDLESS.open) - crewMax(w, (p) => p.openLess, 0);
+        w.eyeLen = between(w, [EYE.openMin + LIGHTER.open * lighter(w), EYE.openMax]) + Math.min(1.5, w.heat * ENDLESS.open) - crewMax(w, (p) => p.openLess, 0);
         w.cover = w.sheep ? w.sheep.safe : 0;
         out.push({ k: "open", safe: w.safeEye, sheep: !!w.sheep });
       }
@@ -560,7 +571,7 @@ export function step(w: World, dt: number, reports: Report[], out: GameEvent[], 
           out.push({ k: "dodge", id: r.id, left: w.chances[r.id] }); continue;
         }
         w.caught.push(r.id); w.combo[r.id] = 0;
-        if (card.cost && !w.safeEye) w.left = Math.max(1, w.left - card.cost);
+        if (card.cost && !w.safeEye) hurry(w, card.cost, out);
         out.push({ k: "caught", id: r.id, safe: w.safeEye, lost: w.safeEye ? 0 : lose(w, r.id) });
         if (endless && !w.safeEye && --w.lives <= 0) { w.over = true; out.push({ k: "over" }); return; }
       }
@@ -577,6 +588,7 @@ export function step(w: World, dt: number, reports: Report[], out: GameEvent[], 
       }
       if (w.eyeT >= w.eyeLen) {
         if (w.sheep) { w.sheep = null; out.push({ k: "sheepGone", blown: true }); }
+        if (!endless && !w.safeEye && w.wakes > LIGHTER.steps) { hurry(w, LIGHTER.dawn, out); out.push({ k: "sooner", secs: LIGHTER.dawn }); }
         w.eye = "closing"; w.eyeT = 0; w.eyeLen = EYE.closing; w.cover = 0;
         w.noise = Math.min(NOISE.afterWake, ...Object.values(w.perks).map((p) => p.afterWake)) - (w.nice ? PERFECT.afterWake : 0); w.safeEye = false; if (w.extras) w.rest = REST.seconds;
         out.push({ k: "close" });

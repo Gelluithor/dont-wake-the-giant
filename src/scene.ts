@@ -1,6 +1,6 @@
 // Everything you look at that is not a thief: sky, meadow, bed, burrow, the giant and his face.
 import * as THREE from "three";
-import { strokes } from "./paint.ts";
+import { setPlain, strokes } from "./paint.ts";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import {
   EYES, EYE_R, HEAD_FWD, HEAD_SCALE, HEAD_UP, LAIR, LAIR_R, MOUND, PALETTES, ROCKS, CART,
@@ -24,13 +24,25 @@ const THEMES: Theme[] = [
 const canvas = document.getElementById("view") as HTMLCanvasElement;
 export const quality = () => (window as { patch?: { quality?: string } }).patch?.quality ?? (matchMedia("(pointer: coarse)").matches ? "medium" : "high");
 let sharp = 1;
-/** Called once a frame: a computer that cannot keep up gets fewer pixels, never a slower game. */
-let slow = 0, quick = 0;
+/** What goes first when a computer cannot keep up: pixels, then ink and glow, then shadows, then the grass. */
+const STEPS = [{ sharp: 1 }, { sharp: 0.83 }, { sharp: 0.66 }, { sharp: 0.66, plain: true }, { sharp: 0.5, plain: true, bare: true }, { sharp: 0.4, plain: true, bare: true, mown: true }] as { sharp: number; plain?: boolean; bare?: boolean; mown?: boolean }[];
+let slow = 0, quick = 0, rung = 0, tries = 0;
+export const rungNow = () => rung;
+function climb(to: number) {
+  rung = Math.max(0, Math.min(STEPS.length - 1, to)); slow = quick = 0; const s = STEPS[rung]; sharp = s.sharp; setPlain(!!s.plain); applyQuality();
+}
+/** No graphics card at work (acceleration is off, or a bare virtual machine): begin with the lightest picture. */
+export function startLight() {
+  const gl = renderer.getContext(), info = gl.getExtension("WEBGL_debug_renderer_info"), name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  if (/swiftshader|llvmpipe|softpipe|basic render|software/i.test(name)) climb(STEPS.length - 1);
+}
+/** Called once a frame. One long hitch is nothing; a second and a half of slow frames is a step down. */
 export function keepUp(ms: number) {
-  if (ms > 100) return;
-  slow = ms > 21 ? slow + ms : Math.max(0, slow - ms * 0.5); quick = ms < 17.5 ? quick + ms : 0;
-  if (slow > 1500 && sharp > 0.5) { sharp = Math.max(0.5, sharp - 0.17); slow = quick = 0; }
-  else if (quick > 25000 && sharp < 1) { sharp = Math.min(1, sharp + 0.17); quick = 0; }
+  if (ms > 1500 || document.hidden) return; // the tab was away
+  const t = Math.min(ms, 250);
+  slow = ms > 21 ? slow + t : Math.max(0, slow - ms * 0.5); quick = ms < 17.5 ? quick + ms : 0;
+  if (slow > 1500 && rung < STEPS.length - 1) climb(rung + (ms > 90 ? 3 : ms > 45 ? 2 : 1));
+  else if (quick > 25000 && rung > 0 && rung < 3 && tries < 2) { tries++; climb(rung - 1); }
 }
 export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 renderer.shadowMap.enabled = true;
@@ -510,9 +522,9 @@ export async function showGiant(g: number, look = g) {
 }
 export function applyQuality() {
   const q = quality(), size = q === "high" ? 2048 : 1024;
-  renderer.shadowMap.enabled = q !== "low";
+  renderer.shadowMap.enabled = q !== "low" && !STEPS[rung].bare;
   if (moon.shadow.mapSize.x !== size) { moon.shadow.mapSize.set(size, size); moon.shadow.map?.dispose(); moon.shadow.map = null; }
-  grass.visible = true;
+  moon.castShadow = renderer.shadowMap.enabled; grass.visible = !STEPS[rung].mown;
 }
 /** Moves his head's extras along with the pose. */
 const _h0 = headToWorld(0, 0, 0), _h = new THREE.Vector3();
@@ -521,7 +533,7 @@ export function followHead() {
   head.position.copy(_h).sub(_h0.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), pose.roll)); head.rotation.z = pose.roll;
 }
 export function resize() {
-  const w = innerWidth, h = innerHeight, r = Math.max(0.5, Math.min(devicePixelRatio, quality() === "high" ? 2 : quality() === "medium" ? 1.25 : 0.85) * sharp);
+  const w = innerWidth, h = innerHeight, r = Math.max(0.4, Math.min(devicePixelRatio, quality() === "high" ? 2 : quality() === "medium" ? 1.25 : 0.85) * sharp);
   if (canvas.width === Math.floor(w * r) && canvas.height === Math.floor(h * r)) return;
   renderer.setPixelRatio(r); renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
 }

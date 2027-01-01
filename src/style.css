@@ -93,3 +93,12 @@ body.touch #help, body.touch #tools { display: none; } body.touch #prompt { bott
   #cards { grid-template-columns: 1fr; gap: 7px; } #cards button { grid-template: "n e" auto "w e" 1fr / 1fr auto; justify-items: start; align-items: center; text-align: left; gap: 1px 10px; padding: 8px 14px; } #cards .art { display: none; }
   #cards b { grid-area: n; font-size: 18px; } #cards .what { grid-area: w; font-size: 14px; } #cards em { grid-area: e; max-width: 92px; text-align: center; font-size: 13px; }
 }
+
+/* How deep he sleeps tonight: one z goes out with every waking. */
+#zs { display: inline-flex; gap: 1px; margin-left: 8px; font: 400 20px/1 var(--display); } #zs i { font-style: normal; color: #fff3d0; opacity: .22; transition: opacity .3s, transform .3s; transform: scale(.8); } #zs i.on { opacity: 1; transform: none; color: #9ff0c0; }
+
+/* Grass and glows write their own alpha; behind them there must be nothing but black. */
+#view { background: #000; }
+/* On touch screens the clock needs the corner: the wish hangs below the bar. */
+body.touch #left { top: calc(52px + env(safe-area-inset-top, 0px)); }
+@media (max-width: 600px) and (orientation: portrait) { #top { left: 10px; right: 58px; transform: none; justify-content: flex-start; gap: 8px; } #zs { font-size: 15px; margin-left: 2px; } #lid { display: none; } #left { max-width: 46vw; } #sub { top: 68px; left: auto; right: 14px; transform: none; text-align: right; max-width: 46vw; } }
