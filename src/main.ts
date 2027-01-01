@@ -21,6 +21,8 @@ import { Keeper, patchApi } from "./save.ts";
 import { loadSettings, saveSettings } from "./settings.ts";
 import { Sound } from "./audio.ts";
 import { Story, wipe } from "./story.ts";
+import { present } from "./paint.ts";
+import { drawCharm } from "./charm.ts";
 import { COLORS, Thief } from "./thief.ts";
 import * as stage from "./stage.ts";
 
@@ -159,7 +161,17 @@ async function loadBoards() {
 }
 
 // ---------- friends ----------
-const colorOf = (id: string) => (id === room?.me ? save().color : ((room?.room.players.find((p) => p.id === id)?.data as { look?: number } | undefined)?.look ?? [...id].reduce((a, c) => a + c.charCodeAt(0), 0) % 6));
+/** Your own hood stays yours; friends who picked the same one get the next free colour. */
+const colorOf = (id: string) => {
+  const mine = save().color % 6, taken = new Set([mine]);
+  if (!room || id === room.me) return mine;
+  for (const p of room.room.players) {
+    if (p.id === room.me) continue;
+    let c = ((p.data as { look?: number } | undefined)?.look ?? 0) % 6; for (let i = 0; i < 6 && taken.has(c); i++) c = (c + 1) % 6;
+    taken.add(c); if (p.id === id) return c;
+  }
+  return (mine + 1) % 6;
+};
 async function gather(how: "create" | "quick" | "join", code = "") {
   const p = patchApi(); if (!p || room) return;
   roomMessage = how === "create" ? "Opening a room…" : "Knocking…"; redraw();
@@ -385,6 +397,7 @@ function drawNight(dt: number, t: number) {
   stage.drawLoot(world, dt, t, (id) => (id === session.me ? thief.hands : others.get(id)?.thief.hands ?? null), false);
   let eyeOn = outT > 0 ? thief.joints[0] : at; const seen = world.caught.find((id) => id !== session.me); if (seen && !world.caught.includes(session.me)) eyeOn = others.get(seen)?.thief.joints[0] ?? eyeOn;
   stage.drawFace(world, dt, t, eyeOn, ps.roll); stage.drawAnimals(world, dt, t, levelOf(save().levels, "sheep"));
+  const pop = drawCharm(t, dt, breathCurve(world.breath), world.eye === "sleep" ? 1 : 0); if (pop) fx.burst(pop, 26, 0xc9ecff, 5, undefined, 0.6, 6, 0.22);
   stage.drawRats(dt, t, { n: load.heavy && outT <= 0 ? +has(save().levels, "lift", 5) + +has(save().levels, "lift", 15) : 0, at, dir: player.facing, speed: player.vel.length() });
   stage.drawRope(player.hooked ? thief.joints[4] : null, player.hooked, has(save().levels, "hook", 10));
   omen = Math.max(0, omen - dt); stage.drawOmen(Math.min(1, omen / 2, (9 - omen) / 1.5), t);
@@ -400,7 +413,7 @@ function drawBurrow(dt: number, t: number) {
   breath = (breath + dt / 5) % 1; setPose({ breath: breathCurve(breath), roll: 0, legL: 0, legR: 0, shudder: 0 }); followHead();
   cheer = Math.max(0, cheer - dt); at.copy(LAIR).add(_v.set(-0.4, 0.45, -0.6)); player.facing = porch.rotation.y; player.mode = "walk"; player.normal.set(0, 1, 0); player.vel.set(0, 0, 0); player.sneaking = player.running = player.gliding = false; player.landed = 0;
   thief.pose(player, at, dt, false, false, cheer > 0 ? 1 : 0); thief.draw(Math.min(8, Math.log10(1 + save().coins) * 2), dt); for (const o of others.values()) o.thief.group.visible = false;
-  stage.drawRats(dt, t, { n: 0, at, dir: 0, speed: 0 }); stage.drawRope(null, null, false); stage.drawOmen(0, t);
+  drawCharm(t, dt, breathCurve(breath), 1); stage.drawRats(dt, t, { n: 0, at, dir: 0, speed: 0 }); stage.drawRope(null, null, false); stage.drawOmen(0, t);
   const tall = innerHeight > innerWidth, w = innerWidth, h = innerHeight, shelves = tab === "shelf" && save().curios.length > 0, panel = $("panel").getBoundingClientRect();
   const from = porch.localToWorld(shelves ? _v.set(4.2, 3.2, 12) : _v.set(Math.sin(t * 0.12) * 0.8, 3.9, tall ? 15 : 14)).clone(), to = porch.localToWorld(shelves ? _v.set(7.2, 2.5, 2) : _v.set(0.3, 2, 1)).clone();
   if (performance.now() - shopAt < 60) { camera.position.copy(from); shopLook.copy(to); } camera.position.lerp(from, 1 - Math.exp(-dt * 4)); shopLook.lerp(to, 1 - Math.exp(-dt * 4)); camera.lookAt(shopLook);
@@ -427,7 +440,7 @@ function frame(now: number) {
     if (!stop) { clock += dt; time.value = clock; fx.update(dt); if (view === "play") drawNight(dt, clock); }
   } else { clock += dt; time.value = clock; fx.update(dt); drawBurrow(dt, clock); if (room?.lobby.starts) redraw(); }
   lampLight.intensity = 55 + Math.sin(clock * 9) * 2 + Math.sin(clock * 23) * 1.5;
-  input.endFrame(); renderer.render(scene, camera);
+  input.endFrame(); if (import.meta.env.DEV) { const o = (window as unknown as { game: { view0?: { from: [number, number, number]; to: [number, number, number]; fov: number } } }).game.view0; if (o) { camera.position.set(...o.from); camera.lookAt(...o.to); camera.fov = o.fov; camera.updateProjectionMatrix(); } } present(renderer, scene, camera);
 }
 
 // ---------- menus ----------

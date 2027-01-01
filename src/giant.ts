@@ -121,7 +121,7 @@ export function giantMaterial() {
         }`)
       .replace("#include <color_fragment>", `
         vec3 base=uSkin; float soft=0.;
-        if(vMat==0){ base=mix(uSkin,uBlush,clamp(vCoord,0.,1.)*.62); base*=.96+.07*vn(vRest.xz*1.7+vRest.y); { vec2 g=vRest.xz*1.25+vRest.y*.4; vec2 i=floor(g); base=mix(base,uBlush*.7,.4*disc(fract(g)-.5+(vec2(h21(i),h21(i+4.))-.5)*.5,.13)*step(.45,h21(i+9.))*smoothstep(.1,.35,vCoord)*smoothstep(.2,.5,vRestN.z+.3)); } soft=1.; }
+        if(vMat==0){ base=mix(uSkin,uBlush,clamp(vCoord,0.,1.)*.5); base*=.96+.07*vn(vRest.xz*1.7+vRest.y); { vec2 g=vRest.xz*1.25+vRest.y*.4; vec2 i=floor(g); base=mix(base,uBlush*.7,.4*disc(fract(g)-.5+(vec2(h21(i),h21(i+4.))-.5)*.5,.13)*step(.45,h21(i+9.))*smoothstep(.1,.35,vCoord)*smoothstep(.2,.5,vRestN.z+.3)); } soft=1.; }
         else if(vMat==1) base=cloth(uTop,uTop2,false);
         else if(vMat==2) base=cloth(uTop,uTop2,true);
         else if(vMat==3){ vec2 p=abs(vRestN.y)>.5?vRest.xz:(abs(vRestN.x)>.6?vRest.zy:vRest.xy);
@@ -132,6 +132,7 @@ export function giantMaterial() {
             vec2 k=vec2(vRest.x-(uPattern<.5||uPattern>4.5?6.2:-6.2),vRest.z-16.5); vec2 a=abs(k); float in1=step(max(a.x,a.y),1.9)*step(.3,vRestN.y);
             float st=step(1.5,max(a.x,a.y))*step(max(a.x,a.y),1.68)*step(.45,fract((a.x>a.y?k.y:k.x)*1.6));
             base=mix(base,mix(uLegs2,uTrim,.25),in1*(1.-st)); }
+          if(uPattern<1.5||uPattern>3.5){ float s1=line(p.x*.3,.09),s2=line(p.y*.3,.09); base*=1.-.16*(s1+s2); base=mix(base,uLegs2,.3*max(line(p.x*.3+.28,.014),line(p.y*.3+.28,.014))*(1.-step(max(abs(vRest.x-6.2),abs(vRest.z-16.5)),1.9))); }
           base=weave(base,p,1.); }
         else if(vMat==4){ float st=.5+.5*sin(vCoord*7.+1.5*sin(vCoord*2.3)); base=mix(uHair2,uHair,.45+.55*st); base=mix(base,uHair*1.18,.35*smoothstep(.8,1.,vRestN.y)); }
         else if(vMat==5) base=weave(mix(uSock,uSock2,line(vCoord*.5,.25)),vRest.xz,1.5);
@@ -141,9 +142,9 @@ export function giantMaterial() {
         float ao=vShade; vec3 shadeTint=mix(vec3(.46,.40,.62),vec3(1.),smoothstep(0.,1.,ao)); shadeTint=mix(shadeTint,mix(vec3(.72,.33,.34),vec3(1.),smoothstep(0.,1.,ao)),soft*.75);
         diffuseColor.rgb=base*shadeTint*mix(.55,1.,ao);`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-        { float fr=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.2); totalEmissiveRadiance+=uRim*fr*.42*vShade+base*soft*.05; }`);
+        { float fr=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.2); totalEmissiveRadiance+=uRim*fr*.42*vShade+base*soft*.13; }`);
   };
-  m.customProgramCacheKey = () => "giant-4";
+  m.customProgramCacheKey = () => "giant-5";
   return m;
 }
 export function giantDepth() {
@@ -183,7 +184,7 @@ export const CART = new THREE.Vector3(20.5, 0, 2);
 export const MAP_R = 62;
 interface Blob { c: V3; r: V3 }
 export const ROCKS: Blob[] = [
-  { c: [14, 0, -24], r: [3, 2.6, 2.6] }, { c: [-20, 0, 8], r: [2.6, 1.9, 3] }, { c: [27, 0, 19], r: [1.8, 1.4, 1.5] },
+  { c: [14, 0, -24], r: [3, 2.6, 2.6] }, { c: [-20, 0, 8], r: [2.5, 3.6, 2.5] }, { c: [27, 0, 19], r: [1.8, 1.4, 1.5] },
   { c: [30, 0, 10], r: [3.6, 2.9, 2.7] }, { c: [-16, 0, 24], r: [2.3, 1.8, 1.9] },
 ];
 export const MOUND: Blob = { c: [LAIR.x + 4, -0.6, LAIR.z + 6], r: [5.6, 5.2, 4.2] };

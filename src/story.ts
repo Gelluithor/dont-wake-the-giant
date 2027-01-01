@@ -1,6 +1,7 @@
 // What happens when a crown comes off: the giant turns out to be a coin in somebody's pocket.
 import * as THREE from "three";
 import { GIANTS } from "../shared/giants.ts";
+import { present } from "./paint.ts";
 import { PALETTES, headToWorld, setPose, toNow, breathCurve, worldSdf } from "./giant.ts";
 import { pieces } from "./stage.ts";
 import { lootModel, gold } from "./models.ts";
@@ -62,7 +63,7 @@ export class Story {
     const t = (this.t += Math.min(dt, 0.05));
     if (this.step === 0) {
       const k = ease(t / 3.2); camera.position.lerpVectors(this.from, _v.set(6, 54, 46), k); camera.position.y += Math.sin(k * Math.PI) * 4; camera.lookAt(_w.copy(this.look).lerp(_x.set(0, 6, 0), ease(t / 2))); camera.updateMatrixWorld();
-      aimMoon(_x.set(0, 6, 0), 46); renderer.render(scene, camera);
+      aimMoon(_x.set(0, 6, 0), 46); present(renderer, scene, camera);
       if (t > 3.3) { this.mint(); this.step = 1; this.t = 0; this.say(""); this.sound.whoosh(); if (!this.last) void showGiant(this.g + 1).then(() => { this.ready = true; }, () => { this.failed = true; this.done = true; }); }
       return;
     }
@@ -72,7 +73,7 @@ export class Story {
       const far = this.last ? 34 : 7.5, k = ease(t / (this.last ? 7 : 4.2)), d = 1 / WIDE * (far * WIDE) ** k; this.tint.value = ease((t - 0.3) / 1.6);
       c.position.set(Math.sin(k * 2.2) * d * 0.12, d * 0.06 * k + (this.last ? k * 1.5 : -0.5 * k), d); c.lookAt(0, (this.last ? -1.5 : -0.5) * k, 0);
       if (this.hero) { const h = this.hero; h.pose({ mode: "walk", normal: UP, facing: 0, vel: ZERO, sneaking: false, running: false, gliding: false, landed: 0 }, _v.set(0, 0.45, 0), dt, false, false, t > 5 ? 1 : 0); h.draw(3, dt); h.group.position.set(0.9, -8.2, -3.75); }
-      renderer.render(this.coinScene!, c);
+      present(renderer, this.coinScene!, c);
       if (t > 1.5 && t - dt <= 1.5) { this.say(this.last ? "And the last giant of all..." : "All that time, he was only a coin..."); this.sound.omen(); }
       if (this.last) { if (t > 5.2 && t - dt <= 5.2) { this.say("...was in your own pocket.", "The night never has to end now. Endless raids are open."); this.sound.fanfare(); } if (t > 11) this.end(); return; }
       if (t > 4.4) wipe(1 - ease((t - 4.4) / 0.5));
@@ -83,7 +84,7 @@ export class Story {
     setPose({ breath: breathCurve((t / 5) % 1), roll: 0, legL: 0, legR: 0, shudder: 0 }); followHead(); eyes.forEach((_e, i) => setLid(i, 0));
     const hip = toNow(_x.set(7.5, 9, 4), _v).clone(); for (let i = 0; i < 20; i++) { const q = worldSdf(hip.x, hip.y, hip.z); if (Math.abs(q) < 0.1) break; hip.y -= q; }
     const k = ease(t / 4.6); camera.position.lerpVectors(_v.copy(hip).add(_w.set(1.6, 2, 2.4)), _x.set(40, 25, 40), k * k); camera.lookAt(_w.copy(hip).lerp(_x.set(0, 7, -4), k)); aimMoon(_w.set(0, 6, 0), 46); headToWorld(0, 0, 0, _w);
-    wipe(ease(t / 0.9)); renderer.render(scene, camera); if (t > 6.4) this.end();
+    wipe(ease(t / 0.9)); present(renderer, scene, camera); if (t > 6.4) this.end();
   }
   private end() { this.done = true; }
   skip() { this.done = true; }

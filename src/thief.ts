@@ -82,12 +82,14 @@ export class Thief {
     add(H, sph(0.25, 20, 16), skin, 0, 0, 0.02);
     add(H, new THREE.SphereGeometry(0.295, 22, 14, 0, Math.PI * 2, 0, 1.85), hood, 0, 0.015, -0.03, -0.62);
     add(H, new THREE.TorusGeometry(0.247, 0.045, 8, 26), hood, 0, 0.045, 0.085, -0.28);
-    add(H, new THREE.ConeGeometry(0.15, 0.36, 12), hood, 0, 0.2, -0.27, -1.25); add(H, sph(0.055), at("touch", 15) ? au : deep, 0, 0.25, -0.44);
-    add(H, sph(0.256, 20, 8).scale(1, 0.34, 1), dark, 0, 0.045, 0.028);
-    add(H, sph(0.05), mat(0xe88a70), 0, -0.05, 0.275);
+    // round mouse ears on the hood
+    for (const x of [-0.215, 0.215]) { add(H, sph(0.125, 16, 12).scale(1, 1.08, 0.42), hood, x, 0.265, -0.05, -0.12, x * 1.2, x * -0.8); add(H, sph(0.082, 14, 10).scale(1, 1.08, 0.3), mat(0xffb9b0), x * 1.01, 0.268, -0.008, -0.12, x * 1.2, x * -0.8); }
+    add(H, sph(0.256, 20, 8).scale(1, 0.3, 1), dark, 0, 0.075, 0.028);
+    add(H, sph(0.034).scale(1.2, 0.9, 1), mat(0xe8705f), 0, -0.045, 0.275); add(H, new THREE.TorusGeometry(0.045, 0.011, 6, 14, Math.PI), mat(0x7a2a2a), 0, -0.095, 0.255, 0.25, 0, Math.PI);
+    for (const x of [-0.16, 0.16]) add(H, sph(0.05, 12, 8).scale(1, 0.72, 0.4), mat(0xff8f86), x, -0.07, 0.205, 0.2, x * 3.6);
     for (const x of [-0.095, 0.095]) {
-      add(H, sph(0.075, 14, 10).scale(1, 1.15, 0.5), new THREE.MeshBasicMaterial({ color: 0xffffff }), x, 0.055, 0.25); add(H, sph(0.036, 10, 8).scale(1, 1.2, 0.5), new THREE.MeshBasicMaterial({ color: 0x1a1018 }), x * 0.9, 0.05, 0.288);
-      this.lids.push(add(H, sph(0.08, 12, 8).scale(1, 1.15, 0.55), dark, x, 0.055, 0.252));
+      add(H, sph(0.088, 16, 12).scale(1, 1.18, 0.5), new THREE.MeshBasicMaterial({ color: 0xfffaf0 }), x, 0.06, 0.245); add(H, sph(0.055, 14, 10).scale(1, 1.2, 0.5), new THREE.MeshBasicMaterial({ color: 0x1a1018 }), x * 0.9, 0.055, 0.272);
+      add(H, sph(0.02, 8, 6).scale(1, 1, 0.5), new THREE.MeshBasicMaterial({ color: 0xffffff }), x * 0.9 + 0.02, 0.085, 0.297); this.lids.push(add(H, sph(0.093, 12, 8).scale(1, 1.18, 0.6), dark, x, 0.06, 0.25));
     }
     if (at("pocket", 10)) for (let i = 0; i < 4; i++) add(H, sph(0.045, 8, 6).scale(1, 1, 0.4), mat(0x4fb85a, { emissive: 0x1f6a2a, emissiveIntensity: 0.4 }), -0.23 + Math.cos(i * 1.57) * 0.045, 0.16 + Math.sin(i * 1.57) * 0.045, 0.14);
     if (at("appraiser", 15)) { add(H, new THREE.TorusGeometry(0.095, 0.016, 8, 20), au, 0.095, 0.055, 0.3); add(H, new THREE.CylinderGeometry(0.006, 0.006, 0.24, 4), au, 0.18, -0.06, 0.27); }
@@ -115,6 +117,8 @@ export class Thief {
       const g = new THREE.PlaneGeometry(0.62, 0.86, 6, 8).translate(0, -0.43, 0);
       this.cape = add(this.group, g, at("cloak", 15) ? starry() : mat(0x2b2144, { side: THREE.DoubleSide })) as THREE.Mesh;
     }
+    // A touch of light of their own, so the smallest one in the picture is never lost in the dark.
+    for (const g of [T, H, this.sack, ...this.ends, ...this.limbs, ...this.tails]) g.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m?.isMeshStandardMaterial && !m.emissive.getHex()) { m.emissive.copy(m.map ? new THREE.Color(0xffffff) : m.color); m.emissiveMap = m.map; m.emissiveIntensity = 0.17; } });
     for (const g of [T, H, this.sack, ...this.ends]) fuse(g, this.lids);
     (this.napkin.material as THREE.MeshStandardMaterial).map = at("glider", 10) ? checks() : null; (this.napkin.material as THREE.MeshStandardMaterial).needsUpdate = true;
   }
@@ -146,7 +150,7 @@ export class Thief {
       this.joints[i].copy(base).addScaledVector(right, x).addScaledVector(this.up, y).addScaledVector(this.fwd, z);
     set(HIP, s * 0.02 * amp, 0.42 - low + bob, -lean * 0.3);
     set(CHEST, 0, 0.74 - low * 1.3 + bob, lean * 0.6);
-    set(HEAD, -s * 0.015 * amp, 1.12 - low * 1.5 + bob * 1.2, lean + 0.03);
+    set(HEAD, -s * 0.015 * amp, 1.19 - low * 1.5 + bob * 1.2, lean + 0.03);
     if (climb) {
       set(HL, -0.28, 1.06 + s * 0.24 * amp, 0.3); set(HR, 0.28, 1.06 - s * 0.24 * amp, 0.3);
       set(FL, -0.18, 0.08 - s * 0.17 * amp, 0.26); set(FR, 0.18, 0.08 + s * 0.17 * amp, 0.26);
@@ -164,7 +168,7 @@ export class Thief {
       else if (p.sneaking) { set(HL, -0.21, 0.78 - low + s * 0.05, 0.3); set(HR, 0.21, 0.78 - low - s * 0.05, 0.3); }
       else { set(HL, -0.31, 0.5 + Math.abs(s) * 0.05, -s * swing); set(HR, 0.31, 0.5 + Math.abs(s) * 0.05, s * swing); }
     }
-    this.hands.copy(this.joints[HEAD]).addScaledVector(this.up, 0.42).addScaledVector(this.fwd, climb ? -0.45 : 0);
+    this.hands.copy(this.joints[HEAD]).addScaledVector(this.up, 0.56).addScaledVector(this.fwd, climb ? -0.45 : 0);
     this.napkin.visible = p.gliding; if (p.gliding) this.napkin.position.copy(this.joints[HEAD]).addScaledVector(UP, 1.15 + Math.sin(this.time * 6) * 0.04);
   }
 
@@ -205,7 +209,7 @@ export class Thief {
     // Wide eyes when he looks, a blink now and then.
     this.blink -= dt; if (this.blink < -0.12) this.blink = 1.5 + Math.random() * 3;
     for (const l of this.lids) l.visible = !scared && this.blink < 0;
-    this.head.scale.setScalar(scared ? 1.06 : 1);
+    this.head.scale.setScalar(scared ? 1.4 : 1.32);
     const size = items ? 0.85 + Math.min(1.25, items * 0.14) : 0.5;
     this.sack.scale.setScalar(size); this.sack.position.copy(j[CHEST]).addScaledVector(f, -0.16 - 0.19 * size).addScaledVector(axis, -0.08 - 0.06 * size); frame(this.sack, axis, f);
     this.tails.forEach((t, i) => {
