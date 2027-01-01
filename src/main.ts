@@ -1,397 +1,503 @@
 import * as THREE from "three";
-import { EYE, LOOT, MOVE } from "../shared/config.ts";
-import type { LootType } from "../shared/config.ts";
-import { canTake, createWorld, grab, loadOf, sell, step } from "../shared/rules.ts";
-import type { GameEvent, Report, World } from "../shared/rules.ts";
-import {
-  EYES, EYE_R, HEAD_FWD, HEAD_UP, LAIR, LAIR_R, MOUND, PILLOW, ROCKS, SPOTS,
-  breathCurve, breathe, breathing, buildGiantGeometry, groundHeight, headToWorld, placeSpots, setBreath, worldSdf,
-} from "./giant.ts";
+import { LOOT, MOVE, NOISE, PLACES, QUIRK, TEAM_REACH } from "../shared/config.ts";
+import { ECONOMY, UPGRADE, coinsFor, giantLevels, has, levelOf, quote, short } from "../shared/economy.ts";
+import { CURIOS } from "../shared/curios.ts";
+import { GIANTS } from "../shared/giants.ts";
+import { DAILY_LEVELS, NO_PERKS, perksOf } from "../shared/perks.ts";
+import { F } from "../shared/room.ts";
+import type { Packet, Seat } from "../shared/room.ts";
+import { canTake, carriedBy, dailyOf, hasHelp, loadOf, poseOf, pryTime, ready, valueOf } from "../shared/rules.ts";
+import type { GameEvent, Mode, Report, World } from "../shared/rules.ts";
+import { LAIR, LAIR_R, SPAWN, breathCurve, groundHeight, headToWorld, setPose, time, worldNormal, worldSdf } from "./giant.ts";
+import { aimMoon, applyQuality, camera, followHead, keepUp, lampLight, porch, renderer, resize, scene, showGiant } from "./scene.ts";
 import { Particles } from "./fx.ts";
-import { Hud } from "./hud.ts";
+import { Hud, $, clock as mmss, drawShop, esc, goals, isTouch, setAppraiser } from "./ui.ts";
+import type { Board, Tab } from "./ui.ts";
 import { Input } from "./input.ts";
+import { Online, Solo, flags } from "./net.ts";
+import type { Session } from "./net.ts";
 import { Player } from "./player.ts";
+import { Keeper, patchApi } from "./save.ts";
 import { loadSettings, saveSettings } from "./settings.ts";
 import { Sound } from "./audio.ts";
-import { Thief } from "./thief.ts";
+import { Story, wipe } from "./story.ts";
+import { COLORS, Thief } from "./thief.ts";
+import * as stage from "./stage.ts";
 
-const ME = "me";
-const STEP = 1 / 60;
+const STEP = 1 / 60, EMOTES = ["Shhh!", "Go go go!", "Help!", "Wait!", "Nice!", "Oops!"];
 const canvas = document.getElementById("view") as HTMLCanvasElement;
-const settings = loadSettings();
-const input = new Input(canvas);
-const hud = new Hud();
-const sound = new Sound();
-sound.volume = settings.volume;
-input.onTouch = () => sound.start();
+const settings = loadSettings(), input = new Input(canvas), hud = new Hud(), sound = new Sound(), keeper = new Keeper();
+sound.volume = settings.volume; sound.musicOn = settings.music; input.onTouch = () => sound.start();
+const fx = new Particles(); scene.add(fx.points);
+const player = new Player(), thief = new Thief(COLORS[0]); scene.add(thief.group);
+const _v = new THREE.Vector3(), _d = new THREE.Vector3(), _n = new THREE.Vector3(), at = new THREE.Vector3(), camAt = SPAWN.clone();
 
-// ---------- scene ----------
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x27304f);
-scene.fog = new THREE.Fog(0x27304f, 60, 150);
-const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 400);
-scene.add(new THREE.HemisphereLight(0xaebcf0, 0x5a4a44, 1.5));
-const moon = new THREE.DirectionalLight(0xffe2b8, 2.4);
-moon.castShadow = true;
-moon.shadow.mapSize.set(2048, 2048);
-Object.assign(moon.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 120 });
-moon.shadow.bias = -0.0008; moon.shadow.normalBias = 0.08;
-scene.add(moon, moon.target);
+// ---------- where we are ----------
+let view: "load" | "play" | "shop" | "story" = "load";
+let session: Session = new Solo({}), room: Online | null = null, story: Story | null = null;
+let world: World = session.world, perks = NO_PERKS;
+let started = false, paused = false, pausedAt = 0, loading = false, ended = 0;
+let tutorial = false, banked = 0, gained = 0, sold = 0, found: number[] = [], tally = "";
+let yaw = 0.35, pitch = 0.16, dist = 6.6, outT = 0, shake = 0, stride = 0, pryTick = 0, puff = 0;
+let target: { id: number; ok: boolean } | null = null, prying = -1, hooks: number[] = [], aim: THREE.Vector3 | null = null, omenAt = -1, omen = 0, sneezeT = 0;
+let acc = 0, last = performance.now(), clock = 0, jumpQueued = false, grabQueued = false;
+// the shop
+let tab: Tab = "gear", amount: number | "max" = 1, pick = 0, mode: Mode = "night", roomMessage = "", shopAt = 0, signedIn = false;
+const boards: { daily: Board | null; endless: Board | null } = { daily: null, endless: null };
+const others = new Map<string, { thief: Thief; out: number; flown: number; name: string; color: number }>(), said = new Map<string, { n: number; until: number }>();
 
-const add = <T extends THREE.Object3D>(o: T, parent: THREE.Object3D = scene) => { parent.add(o); return o; };
-const grey = (c: number, flat = true) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, flatShading: flat });
+const save = () => keeper.save;
+const rate = () => coinsFor(save().levels, save().giant);
+const online = () => !!room && session === room;
+const inLair = () => Math.hypot(player.pos.x - LAIR.x, player.pos.z - LAIR.z) < LAIR_R && player.pos.y < 3;
+const seat = (): Seat => ({ levels: save().levels, giant: save().giant, crowns: save().crowns, curios: save().curios, look: save().color });
 
-const ground = new THREE.PlaneGeometry(240, 240, 90, 90).rotateX(-Math.PI / 2);
-const gp = ground.attributes.position;
-for (let i = 0; i < gp.count; i++) gp.setY(i, groundHeight(gp.getX(i), gp.getZ(i)));
-ground.computeVertexNormals();
-add(new THREE.Mesh(ground, grey(0x5d6470))).receiveShadow = true;
-
-const giant = add(new THREE.Mesh(buildGiantGeometry(), breathing(grey(0xb0aca6))));
-giant.castShadow = giant.receiveShadow = true;
-giant.customDepthMaterial = breathing(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
-giant.frustumCulled = false;
-
-const blob = (b: { c: number[]; r: number[] }, c: number) => {
-  const m = add(new THREE.Mesh(new THREE.IcosahedronGeometry(1, 4), grey(c)));
-  m.position.set(b.c[0], b.c[1], b.c[2]); m.scale.set(b.r[0], b.r[1], b.r[2]);
-  m.castShadow = m.receiveShadow = true;
-};
-blob(PILLOW, 0x8d93a3); blob(MOUND, 0x6d6a62); ROCKS.forEach((r) => blob(r, 0x777b84));
-const door = add(new THREE.Mesh(new THREE.CircleGeometry(1.5, 20), new THREE.MeshBasicMaterial({ color: 0xffb84d })));
-door.position.set(LAIR.x + 0.75, 1.15, LAIR.z + 0.95); door.lookAt(LAIR.x - 3, 1.4, LAIR.z - 4.2);
-const rug = add(new THREE.Mesh(new THREE.RingGeometry(LAIR_R - 0.25, LAIR_R, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc83d })));
-rug.position.set(LAIR.x, 0.06, LAIR.z);
-const lamp = add(new THREE.PointLight(0xffa94d, 60, 22, 1.8)); lamp.position.set(LAIR.x - 0.5, 2.6, LAIR.z - 0.5);
-
-// Trees only as tall as his feet: they show how big he is.
-{
-  const trees = new THREE.InstancedMesh(new THREE.ConeGeometry(1.5, 5.5, 6), grey(0x4a545c), 130);
-  const m = new THREE.Matrix4(); let n = 0;
-  for (let i = 0; n < 130; i++) {
-    const a = i * 2.39996, r = 50 + ((i * 7.3) % 45), x = Math.cos(a) * r, z = Math.sin(a) * r, s = 0.7 + ((i * 13) % 10) / 9;
-    m.makeScale(s, s, s).setPosition(x, groundHeight(x, z) + 2.6 * s, z);
-    trees.setMatrixAt(n++, m);
+// ---------- a night ----------
+async function start(g: number, m: Mode) {
+  if (loading || view === "story") return;
+  if (room) { room.start(g, m); return; }
+  const s = save(), day = dailyOf(Date.now()); if (m === "daily") g = day.giant;
+  tutorial = s.rounds === 0 && m === "night";
+  perks = perksOf(m === "daily" ? DAILY_LEVELS : s.levels);
+  session = new Solo({
+    mode: m, giant: g, seed: m === "daily" ? day.seed : (Math.random() * 2 ** 31) | 0, tutorial, seconds: tutorial ? 60 : undefined, perks: { me: perks },
+    crown: s.crowns <= g && giantLevels(s.levels, g + 1) >= ECONOMY.crownLevels,
+    curios: CURIOS.map((c, i) => (c.giant === g + 1 && !s.curios.includes(i) ? i : -1)).filter((i) => i >= 0),
+  });
+  await enterNight();
+}
+async function enterNight() {
+  const mine = session; loading = true; world = session.world;
+  if (view === "shop") void input.lock();
+  try { await showGiant(world.giant); } catch { loading = false; roomMessage = "That giant could not be loaded. Check the connection and try again."; openShop(); return; }
+  if (mine !== session) return;
+  loading = false; world = session.world;
+  perks = perksOf(world.mode === "daily" ? DAILY_LEVELS : save().levels);
+  player.perks = perks; player.reset(); thief.ragdoll = false; thief.group.visible = true; thief.wear(save().levels);
+  banked = world.earned; gained = sold = 0; found = []; started = online(); outT = 0; prying = -1; hooks = []; ended = 0; omen = 0; sneezeT = 0;
+  omenAt = world.mode === "night" && save().giant < 6 && save().rounds >= 2 ? 35 + Math.random() * 60 : -1;
+  stage.setNight(world, save().crowns > world.giant, save().levels); stage.furnish(save().levels, save().curios); setAppraiser(has(save().levels, "appraiser", 5));
+  yaw = 0.3; pitch = 0.16; camAt.copy(SPAWN); acc = 0; camera.clearViewOffset();
+  for (const id of ["shop", "emotes"]) $(id).hidden = true; $("hud").hidden = false; hud.clear(); input.active = true; input.calm(); $("touch").hidden = !isTouch(); $("say").hidden = !online();
+  view = "play"; story = null; (document.activeElement as HTMLElement | null)?.blur();
+  hud.help(save().rounds < 4 ? ["WASD Move", "Mouse Look", "Shift Run", "C Sneak", "Space Jump", "E Steal", "Esc Pause"].map((x) => { const [k, ...t] = x.split(" "); return `<kbd>${k}</kbd>${t.join(" ")}`; }).join("") + (online() ? "<kbd>1-6</kbd>Talk" : "") : online() ? "<kbd>1-6</kbd>Talk" : "");
+  const tip = `tip${world.giant}`;
+  if (tutorial) hud.note("There's a crumb right in front of you. Take it!", 6);
+  else if (!save().told.includes(tip) && world.giant) { save().told.push(tip); hud.note(GIANTS[world.giant].tip, 6); }
+  else if (world.mode === "daily") hud.note("Today's giant. Everyone in the world gets the same night and the same gear.", 5);
+  else if (world.mode === "endless") hud.note("No dawn tonight. Three strikes and you are out.", 5);
+}
+/** Paid out at once, so a closed tab never costs anybody a haul. */
+function bank() {
+  const d = world.earned - banked; if (d <= 0) return;
+  banked = world.earned; const c = d * rate(); gained += c; save().coins += c; keeper.keep();
+}
+function finish(wentHome = false) {
+  if (ended) return; ended = performance.now();
+  bank(); const s = save();
+  if (tutorial && s.coins < ECONOMY.firstRoundMinimum) { gained += ECONOMY.firstRoundMinimum - s.coins; s.coins = ECONOMY.firstRoundMinimum; }
+  const empty = gained < 1, w = world, score = Math.round(w.earned);
+  s.rounds++; let extra = "", title = w.mode === "endless" ? `You lasted ${mmss(w.left)}` : empty ? "Home, with empty pockets" : wentHome ? "Home early" : "Home before sunrise";
+  if (w.mode === "night") s.best.night = Math.max(s.best.night, gained);
+  if (w.mode === "endless") { if (score > s.best.endless) { extra += "<p>That is your longest haul yet.</p>"; s.best.endless = score; } }
+  if (w.mode === "daily") { const day = dailyOf(Date.now()).day; if (s.best.daily.day !== day || score > s.best.daily.score) s.best.daily = { day, score }; extra += `<p>Today's score: ${short(score)}. Your best today: ${short(s.best.daily.score)}.</p>`; }
+  if (w.mode !== "night" && !online() && signedIn && score > 0) void patchApi()?.score(w.mode, score).then(() => { boards[w.mode as "daily"] = null; if (tab === "friends") void loadBoards(); }).catch(() => { /* the save still has it */ });
+  if (found.length) extra += `<p class="new">New on the shelf: ${found.map((i) => CURIOS[i].name).join(", ")}.</p>`;
+  const crowned = w.crown && s.crowns === w.giant && giantLevels(s.levels, w.giant + 1) >= ECONOMY.crownLevels;
+  tally = `<h1>${title}</h1><div class="big coin">${short(gained)}</div><p>${sold ? `${sold} ${sold === 1 ? "piece" : "pieces"} sold, best trip ${short(w.best * rate())}.` : "Nothing sold. Bring loot to the burrow before the clock runs out."}</p>${tutorial ? "<p>Spend it. Then go back for more.</p>" : ""}${extra}`;
+  if (crowned) {
+    s.crowns++; if (s.crowns < 6) { s.giant = s.crowns + 1; s.coins = 0; pick = s.giant - 1; tally = `<h1>Say hello to ${GIANTS[s.giant - 1].name}</h1><p>Your old coins are crumbs down here, so you start from nothing. Your gear stays, and his loot is worth five times as much.</p>`; }
+    else { s.finale = true; tally = "<h1>Every crown is yours</h1><p>Endless raids are open: no dawn, three strikes, and he sleeps lighter by the hour.</p>"; }
+    mode = "night";
   }
-  add(trees);
+  keeper.keep(); void keeper.flush(); input.release(); sound.end();
+  setTimeout(() => { if (view !== "play") return; if (crowned) tell(w.giant); else openShop(); }, wentHome ? 0 : 900);
+}
+function tell(g: number) {
+  document.exitPointerLock?.(); input.active = false; $("hud").hidden = $("touch").hidden = true; $("vignette").className = "";
+  thief.ragdoll = false; view = "story"; story = new Story(g, camAt, sound, COLORS[save().color]);
+  if (room) room.hello(); $("skip").focus();
+}
+async function closeStory() { const s = story; if (!s) return; story = null; loading = true; await s.close().catch(() => {}); loading = false; if (view === "story") openShop(); }
+
+// ---------- the burrow ----------
+function openShop() {
+  document.exitPointerLock?.(); input.active = false; input.release(); view = "shop"; shopAt = performance.now(); paused = false; $("pause").hidden = true;
+  $("hud").hidden = $("touch").hidden = $("emotes").hidden = true; $("vignette").className = ""; $("shop").hidden = false; camera.clearViewOffset();
+  thief.ragdoll = false; outT = 0; player.reset(); thief.wear(save().levels); stage.furnish(save().levels, save().curios); setPose({ roll: 0, legL: 0, legR: 0, shudder: 0 });
+  for (const p of stage.pieces) p.obj.visible = p.pillar.visible = p.star.visible = false;
+  if (pick > save().giant - 1) pick = save().giant - 1;
+  redraw(); $("next").focus({ preventScroll: true });
+}
+function redraw() {
+  if (view !== "shop") return;
+  const s = save(), boss = !room || room.room.isHost, lob = room?.lobby, left = lob?.starts ? Math.max(0, Math.ceil((lob.starts - room!.room.now()) / 1000)) : 0;
+  const people = room ? room.room.players.map((p) => ({ name: p.name ?? "Thief", me: p.id === room!.me, host: p.id === room!.room.host, here: p.connected, color: colorOf(p.id) })) : [];
+  const today = dailyOf(Date.now()).giant, what = mode === "daily" ? `Rob today's giant` : mode === "endless" ? "Start an endless raid" : `Rob ${GIANTS[pick].name}`;
+  drawShop({ save: s, tab, amount, giant: pick + 1, mode, tally: `${tally || "<h1>Your burrow</h1>"}${goals(s).map((g) => `<p>${esc(g)}</p>`).join("")}`,
+    next: left ? `Starting in ${left}` : boss ? what : `Waiting for ${esc(people.find((p) => p.host)?.name ?? "the leader")}`, canStart: boss && !left && !loading,
+    where: keeper.where === "account" ? "Saved to your Patch account." : patchApi() ? "Saved in this browser. Sign in and it follows you anywhere." : "Saved in this browser.", trouble: keeper.trouble, signedIn, patch: !!patchApi()?.has("rooms"),
+    room: room ? { code: room.room.code, people, busy: "" } : null, boards, daily: today, roomMessage });
+}
+function buy(id: string) {
+  const s = save(), u = UPGRADE[id], l = levelOf(s.levels, id), q = quote(u, l, s.coins, amount);
+  if (!q.ok) { sound.no(); return; }
+  s.coins -= q.cost; s.levels[id] = l + q.count; if (s.coins < 1e-6) s.coins = 0;
+  const mile = Math.floor(s.levels[id] / 5) > Math.floor(l / 5);
+  if (mile) { sound.milestone(); shake = Math.max(shake, 0.35); const c = porch.localToWorld(_v.set(0, 2.6, 2)); for (const k of [0xffc53d, 0xff7a5a, 0x8fe0c0, 0xfff4d6]) fx.burst(c, 22, k, 6, new THREE.Vector3(0, 7, 0), 1.5, 11, 0.24); }
+  else { sound.buy(s.levels[id]); fx.burst(_v.copy(LAIR).setY(1.4), 10, 0xffc53d, 2.6, new THREE.Vector3(0, 5, 0), 0.9, 12); }
+  cheer = 1.1; thief.wear(s.levels); stage.furnish(s.levels, s.curios); keeper.keep(); room?.hello(); redraw();
+  const row = document.querySelector(`[data-up="${id}"]`); row?.classList.add("hit");
+  if (!(document.activeElement instanceof HTMLButtonElement)) $("next").focus({ preventScroll: true });
+}
+let cheer = 0;
+async function loadBoards() {
+  const p = patchApi(); if (!p?.has("rooms")) return;
+  const me = await p.getPlayer().catch(() => null);
+  for (const k of ["daily", "endless"] as const) try { const b = await p.leaderboard(k, { limit: 10 }); boards[k] = { rows: b.entries.map((e) => ({ rank: e.rank, name: e.player.name ?? e.player.handle ?? "Thief", value: e.value, me: e.player.id === me?.id })), me: b.me?.rank ?? null }; } catch { boards[k] = null; }
+  redraw();
 }
 
-// ---------- his eyes ----------
-const HEAD_Q = new THREE.Quaternion().setFromRotationMatrix(
-  new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), HEAD_UP, HEAD_FWD));
-const eyes = EYES.map((e) => {
-  const g = add(new THREE.Group());
-  headToWorld(e.x, e.y, e.z, g.position); g.quaternion.copy(HEAD_Q);
-  const ball = add(new THREE.Group(), g);
-  add(new THREE.Mesh(new THREE.SphereGeometry(EYE_R, 28, 20), new THREE.MeshStandardMaterial({ color: 0xfff6e0, roughness: 0.3, emissive: 0xfff0c8, emissiveIntensity: 0.35 })), ball);
-  const disc = (r: number, c: number) => {
-    const a = Math.asin(r / EYE_R);
-    add(new THREE.Mesh(new THREE.SphereGeometry(EYE_R * (1.004 + (1 - r) * 0.012), 24, 8, 0, Math.PI * 2, 0, a).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: c })), ball);
-  };
-  disc(1.0, 0xe08a2c); disc(0.48, 0x140d10);
-  const skin = grey(0xa39e97, false);
-  const upper = add(new THREE.Mesh(new THREE.SphereGeometry(EYE_R * 1.07, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.62), skin), g);
-  const lower = add(new THREE.Mesh(new THREE.SphereGeometry(EYE_R * 1.06, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), skin), g);
-  lower.rotation.x = Math.PI * 0.86;
-  return { g, ball, upper, lower, open: 0 };
-});
-const beam = new THREE.SpotLight(0xfff0b8, 0, 130, 0.11, 0.5, 0.25);
-scene.add(beam, beam.target);
-const cone = add(new THREE.Mesh(
-  new THREE.ConeGeometry(1, 1, 28, 1, true).translate(0, -0.5, 0).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false })));
-const gaze = LAIR.clone();
-const mouth = headToWorld(0, -4, 9);
-
-// ---------- loot ----------
-const gold = () => new THREE.MeshStandardMaterial({ color: 0xffc83d, roughness: 0.35, metalness: 0.4, emissive: 0x8a5200, emissiveIntensity: 0.7 });
-const plain = (c: number) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, emissive: c, emissiveIntensity: 0.25 });
-const shapes: Record<LootType, () => THREE.Object3D> = {
-  crumb: () => new THREE.Mesh(new THREE.DodecahedronGeometry(0.36), plain(0xe0a35a)),
-  button: () => new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.26, 18), plain(0xd8574a)),
-  coin: () => new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.16, 22), gold()),
-  earring: () => new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.14, 8, 22), gold()),
-  ring: () => {
-    const g = new THREE.Group();
-    g.add(new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.2, 8, 22).rotateX(Math.PI / 2), gold()));
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.42), plain(0x4fc3e8)); gem.position.set(0, 0.25, 0.8); g.add(gem);
-    return g;
-  },
-  tooth: () => new THREE.Mesh(new THREE.CapsuleGeometry(0.5, 0.6, 3, 6), gold()),
-  watch: () => {
-    const g = new THREE.Group();
-    g.add(new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.3, 24), gold()));
-    const f = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.82, 0.34, 24), plain(0xfff4d6)); g.add(f);
-    const k = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.07, 6, 12).rotateX(Math.PI / 2), gold()); k.position.z = -1.2; g.add(k);
-    return g;
-  },
-};
-const placed = placeSpots();
-const lootMeshes = SPOTS.map((s, i) => {
-  const o = add(shapes[s.type]());
-  o.traverse((m) => { m.castShadow = true; });
-  o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), placed[i].normal);
-  // A soft pillar of light so loot can be found from afar.
-  const glow = add(new THREE.Mesh(new THREE.ConeGeometry(0.28, 3.2, 8, 1, true).translate(0, 2, 0),
-    new THREE.MeshBasicMaterial({ color: 0xffd97a, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
-  return { o, glow, pos: placed[i].pos.clone() };
-});
-
-// ---------- play ----------
-const player = new Player();
-const thief = new Thief(0xd9643a);
-add(thief.group);
-const fx = new Particles(); add(fx.points);
-let world: World;
-let first = true;
-let started = false, paused = false;
-let yaw = 0.35, pitch = 0.16;
-let outT = 0, shake = 0, stride = 0, pryTick = 0;
-let target: { id: number; ok: boolean } | null = null;
-let prying = -1;
-const at = new THREE.Vector3(), camAt = new THREE.Vector3().copy(player.pos);
-
-function newRound() {
-  world = createWorld(SPOTS.map((s) => s.type), { tutorial: first });
-  first = false; started = false;
-  player.reset(); thief.ragdoll = false; outT = 0; prying = -1;
-  yaw = 0.35; pitch = 0.16;
-  hud.results(null, again);
+// ---------- friends ----------
+const colorOf = (id: string) => (id === room?.me ? save().color : ((room?.room.players.find((p) => p.id === id)?.data as { look?: number } | undefined)?.look ?? [...id].reduce((a, c) => a + c.charCodeAt(0), 0) % 6));
+async function gather(how: "create" | "quick" | "join", code = "") {
+  const p = patchApi(); if (!p || room) return;
+  roomMessage = how === "create" ? "Opening a room…" : "Knocking…"; redraw();
+  try {
+    const r = how === "create" ? await p.rooms.create({ max: 4 }) : how === "quick" ? await p.rooms.quickMatch({ max: 4 }) : await p.rooms.join(code.trim().toUpperCase());
+    room = new Online(r, seat); roomMessage = ""; r.setMyData({ look: save().color, levels: save().levels });
+    room.onRound = () => { if (view === "story") { story = null; $("story").hidden = true; wipe(1); } session = room!; syncCrew(); void enterNight(); };
+    room.onLobby = () => { if (view === "shop") redraw(); };
+    room.onPeople = (t) => { syncCrew(); if (t && view === "play") hud.note(t, 2); else if (t) roomMessage = `${t}.`; redraw(); };
+    room.onEmote = (id, n) => { said.set(id, { n, until: performance.now() + 2200 }); sound.emote(n); };
+    room.onClose = (why) => { const was = online(); drop(); roomMessage = `The room closed. ${why ?? ""}`; if (was && view === "play") finish(true); else redraw(); };
+    syncCrew(); if (how === "create") void invite();
+  } catch (e) { const c = (e as { code?: string }).code; roomMessage = c === "not_found" || c === "room_not_found" ? "No room has that code. Check it and try again." : c === "room_full" || c === "full" ? "That crew is already four thieves." : `That did not work: ${(e as Error).message}`; }
+  redraw();
 }
-newRound();
-function again() { newRound(); void input.lock(); }
-
-function startBlow() {
-  const dir = new THREE.Vector3().subVectors(player.pos, mouth).setY(0).normalize();
-  thief.launch(new THREE.Vector3(dir.x * 25, 15, dir.z * 25));
-  outT = EYE.blownSeconds;
-  sound.blow(); shake = 1;
-  for (let i = 0; i < 90; i++) {
-    const k = Math.random();
-    fx.burst(_v.copy(mouth).lerp(player.pos, k), 1, 0xdfe8ff, 2.5, new THREE.Vector3(dir.x * 26, 4, dir.z * 26), 0.9, 0);
+async function invite() { try { const i = await room!.room.invite(); roomMessage = i.copied ? "Invite link copied. Send it to a friend." : `Send this link: ${i.link}`; } catch { roomMessage = `Tell them the code: ${room?.room.code}`; } redraw(); }
+function drop() { room = null; for (const o of others.values()) scene.remove(o.thief.group); others.clear(); said.clear(); }
+function syncCrew() {
+  if (!room) return;
+  for (const [id, o] of others) if (!room.remotes.has(id)) { scene.remove(o.thief.group); others.delete(id); }
+  for (const r of room.remotes.values()) {
+    const color = colorOf(r.id), data = room.room.players.find((p) => p.id === r.id)?.data as { levels?: Record<string, number> } | undefined; let o = others.get(r.id);
+    if (o && o.color !== color) { scene.remove(o.thief.group); others.delete(r.id); o = undefined; }
+    if (!o) { o = { thief: new Thief(COLORS[color % 6]), out: 0, flown: 0, name: r.name, color }; others.set(r.id, o); scene.add(o.thief.group); }
+    try { o.thief.wear(data?.levels ?? {}); } catch { /* plain clothes */ }
   }
 }
-const _v = new THREE.Vector3(), _look = new THREE.Vector3();
-const MAX_ROLL = 0.42;
+function emote(n: number) { if (!online()) return; room!.emote(n); $("emotes").hidden = true; }
 
+// ---------- what happens ----------
+function blow(who: Thief, pos: THREE.Vector3, mine: boolean) {
+  const dir = new THREE.Vector3().subVectors(pos, stage.mouth).setY(0).normalize();
+  who.launch(new THREE.Vector3(dir.x * 25, 15, dir.z * 25)); sound.blow(); shake = Math.max(shake, mine ? 1 : 0.3);
+  for (let i = 0; i < 70; i++) fx.burst(_v.copy(stage.mouth).lerp(pos, Math.random()), 1, 0xe8f0ff, 2.5, _d.set(dir.x * 26, 4, dir.z * 26), 0.9, 0, 0.3);
+}
+const near = (x: number, z: number, r: number) => Math.max(0, 1 - Math.hypot(player.pos.x - x, player.pos.z - z) / r);
 function onEvent(e: GameEvent) {
+  const me = "id" in e && e.id === session.me;
   switch (e.k) {
     case "warn": sound.warn(e.len); hud.shout("He's waking up…", "warn", e.len); break;
-    case "open": sound.open(); hud.shout("FREEZE!", "open", 1.3); shake = Math.max(shake, 0.5); break;
+    case "open": sound.open(); hud.shout(e.sheep ? "RUN! He sees the sheep" : "FREEZE!", e.sheep ? "trick" : "open", 1.3); shake = Math.max(shake, 0.5); break;
     case "close": sound.close(); break;
-    case "caught":
-      if (e.safe) hud.note("He saw that! Next time, let go of everything.", 3.5);
-      else { startBlow(); hud.note(e.lost ? "Blown away! Your loot is back on the giant." : "Blown away!"); }
+    case "caught": {
+      if (!me) { const o = others.get(e.id); if (o) { o.out = 9; o.flown = 0; blow(o.thief, o.thief.joints[1], false); } break; }
+      if (e.safe) { hud.note("He saw that! Next time, let go of everything.", 3.5); break; }
+      outT = perks.back; player.hooked = null; blow(thief, player.pos, true); hud.note(e.lost ? "Blown away! Your loot is back on the giant." : "Blown away!"); break;
+    }
+    case "dodge": if (me) { sound.dodge(); hud.shout("Phew!", "trick", 0.9); hud.note(e.left ? `He blinked. ${e.left} more ${e.left === 1 ? "chance" : "chances"}.` : "He blinked. That was your last chance.", 2.4); fx.burst(player.pos, 24, 0x8fe0ff, 3, undefined, 1, 2); } break;
+    case "pick": {
+      const p = stage.posOf(e.loot), c = e.curio >= 0 ? 0xe59aff : 0xffd97a; fx.burst(p, e.gold ? 40 : 14, c, e.gold ? 4.5 : 2.6, undefined, 0.8, 9, 0.17);
+      if (!me) break;
+      if (e.curio >= 0) { sound.curio(); hud.note(`${CURIOS[e.curio].name}! Get it home for your shelf.`, 3); } else if (e.gold) { sound.gold(); hud.shout("Golden!", "good", 1); } else sound.pick(e.count);
+      shake = Math.max(shake, 0.12);
+      if (e.type === "crown") { hud.shout("THE CROWN!", "good", 1.6); sound.gold(); hud.note("Get it to the burrow. Everything depends on it.", 4); }
+      else if (!save().told.includes("home")) { save().told.push("home"); hud.note("Carry it to the glowing burrow. More loot at once pays more.", 4.5); }
       break;
-    case "pick":
-      sound.pick(e.count); fx.burst(lootMeshes[e.loot].pos, 12, 0xffd97a, 2.4); shake = Math.max(shake, 0.12);
-      if (world.sold === 0 && e.count === 1) hud.note("Carry it to the glowing burrow. More loot at once pays more.", 4);
+    }
+    case "sell": {
+      const c = e.value * rate(), from = me ? player.pos : others.get(e.id)?.thief.joints[1] ?? LAIR; sold += e.count; bank();
+      for (const id of e.curios) if (!save().curios.includes(id)) { save().curios.push(id); found.push(id); keeper.keep(); }
+      sound.sell(e.count); if (e.gold) sound.gold(); fx.burst(from, 16 + e.count * 7, 0xffc53d, 3.5, new THREE.Vector3(0, 8, 0), 1.2, 14, 0.24); shake = Math.max(shake, me ? 0.25 : 0);
+      if (c >= 0.5) hud.note(`+${short(Math.max(1, c))}${e.mult > 1 ? `  (x${+e.mult.toFixed(2)})` : ""}`, 1.9); if (e.curios.length) { sound.curio(); hud.note(`${CURIOS[e.curios[0]].name} is on your shelf!`, 2.6); }
       break;
-    case "sell":
-      sound.sell(e.count); fx.burst(_v.copy(player.pos), 14 + e.count * 7, 0xffc83d, 3.5, new THREE.Vector3(0, 7, 0), 1.1, 14);
-      shake = Math.max(shake, 0.25); hud.note(`+${e.value}${e.mult > 1 ? `  (x${+e.mult.toFixed(2)})` : ""}`, 1.8);
+    }
+    case "throw": stage.throwLoot(e.loot, e.from, e.to, e.secs); sound.jump(); break;
+    case "land": fx.cloud(stage.posOf(e.loot), 6, 0xd9c9a8, 0.35); sound.land(0.1); break;
+    case "back": break;
+    case "quirk": {
+      const q = GIANTS[world.giant].quirk;
+      if (e.what === "build") { const [text, len] = q === "sneeze" ? ["Aaah... aaah...", QUIRK.sneeze.build] : q === "roll" ? [`He's rolling to ${e.side < 0 ? "his left" : "his right"}!`, QUIRK.roll.build] : ["He's dreaming of a walk...", QUIRK.walk.build]; hud.shout(text, "trick", len); if (q === "sneeze") sound.sneezeIn(len); else sound.rumble(len); }
+      if (e.what === "act") { if (q === "sneeze") { sound.sneeze(); hud.shout("TCHOO!", "trick", 0.8); shake = 0.8; sneezeT = QUIRK.sneeze.gust; for (let i = 0; i < 60; i++) fx.burst(stage.mouth, 1, 0xcfeaff, 6, _d.set((Math.random() - 0.5) * 30, 2, 22 + Math.random() * 14), 1.2, 1, 0.35); } else if (q === "roll") { sound.rumble(QUIRK.roll.turn, 0.9); shake = 0.45; } }
       break;
-    case "over": sound.end(); document.exitPointerLock?.(); hud.results(world, again); break;
+    }
+    case "stomp":
+      sound.stomp(); shake = Math.max(shake, 0.25 + near(0, 24, 40) * 0.3); fx.cloud(_v.set(e.side * 7, 0.6, 27), 10, 0xcfc4b0, 0.9);
+      if (player.riding && player.pos.z > 12 && outT <= 0) { player.fling(_v.set(0, 6, 0)); hud.note("Bounced off!", 1); } break;
+    case "bark": sound.bark(0.25 + near(e.x, e.z, 40)); break;
+    case "sheep": sound.baa(); fx.cloud(_v.set(e.x, e.y + 0.5, e.z), 12, 0xffffff, 0.5); break;
+    case "sheepGone": if (world.sheep || e.blown) sound.baa(); sound.puff(); break;
+    case "powder": { sound.powder(); const p = e.id === session.me ? player.pos : others.get(e.id)?.thief.joints[1]; if (p) fx.cloud(p, 30, has(save().levels, "powder", 10) ? 0xb06aff : 0xbfe0ff, 0.9, new THREE.Vector3(0, 2.4, 0)); break; }
+    case "crown": break;
+    case "over": break;
   }
 }
 
+// ---------- a step ----------
+const atCart = () => (perkMax((p) => p.cart) > 0 && Math.hypot(player.pos.x - PLACES.cart.x, player.pos.z - PLACES.cart.z) < PLACES.cart.r && player.pos.y < 3) || (perkMax((p) => +p.cart2) > 0 && Math.hypot(player.pos.x - PLACES.cart2.x, player.pos.z - PLACES.cart2.z) < PLACES.cart2.r && player.pos.y < 3);
+const perkMax = (f: (p: typeof perks) => number) => Object.values(world.perks).reduce((m, p) => Math.max(m, f(p)), f(perks));
+const report: Report = { id: "me", x: 0, y: 0, z: 0, emit: 0, bump: 0, moving: false, sneaking: false, ground: true, prying: -1, out: false };
+let reports: Report[] = [], team = false;
+function crewReports() {
+  reports = [report]; if (!online()) return;
+  for (const r of room!.remotes.values()) { const s = r.now; if (s) reports.push({ id: r.id, x: s.x, y: s.y, z: s.z, emit: 0, bump: 0, moving: false, sneaking: false, ground: !!(s.flags & F.ground), prying: -1, out: !!(s.flags & F.out) }); }
+}
 function findTarget() {
-  target = null;
-  if (outT > 0 || inLair()) return;
-  let best = MOVE.reach;
+  target = null; if (outT > 0 || inLair()) return;
+  let best = MOVE.reach + perks.reach;
   for (const l of world.loot) {
     if (l.state !== "there") continue;
-    const d = lootMeshes[l.id].pos.distanceTo(player.pos);
-    if (d < best) { best = d; target = { id: l.id, ok: canTake(world, ME, l.id) }; }
+    const d = stage.posOf(l.id).distanceTo(player.pos) - (l.type === "crown" ? 2.2 : 0);
+    if (perks.magnet && d < 3 && (l.type === "crumb" || (perks.magnet > 1 && (l.type === "button" || l.type === "coin"))) && started && world.eye !== "open") session.act({ k: "grab", loot: l.id });
+    if (d < best) { best = d; target = { id: l.id, ok: canTake(world, session.me, l.id) }; }
   }
 }
-const inLair = () => Math.hypot(player.pos.x - LAIR.x, player.pos.z - LAIR.z) < LAIR_R && player.pos.y < 3;
-
-let jumpQueued = false, grabQueued = false;
-function tick() {
-  if (!started) {
-    if (input.x || input.y || jumpQueued) started = true;
+const wish = new Set<string>();
+function useTools() {
+  if (outT > 0 || !started) return;
+  if (wish.has("KeyQ") && perks.hook) {
+    hooks = hooks.filter((t) => t > clock);
+    if (hooks.length >= perks.hookShots) sound.no(); else if (!aim) { sound.no(); hud.note("Nothing to hook there. Aim at him, closer.", 1.4); }
+    else { hooks.push(clock + perks.hookCool); player.hook(aim); sound.hook(perks.hookSilent); }
   }
-  setBreath(breathCurve(world.breath));
-  const load = loadOf(world, ME);
+  if (wish.has("KeyF") && perks.sheep) { if (ready(world, session.me, "sheep") || world.sheep) sound.no(); else { const p = _v.copy(player.pos).add(_d.set(Math.sin(player.facing), 0, Math.cos(player.facing)).multiplyScalar(1.7)); p.y += 1.5; drop1(p); session.act({ k: "sheep", x: p.x, y: p.y, z: p.z }); } }
+  if (wish.has("KeyG") && perks.powder) { if (ready(world, session.me, "powder")) sound.no(); else session.act({ k: "powder" }); }
+  if (wish.has("KeyR") && perks.throwing) {
+    const items = carriedBy(world, session.me).filter((l) => l.type !== "crown" && l.curio < 0); if (!items.length) { sound.no(); return; }
+    const from = thief.hands.clone(), cp = Math.max(-0.2, Math.min(1.1, 0.75 - pitch)), v = Math.sqrt(perks.throwing * 22), vel = _d.set(-Math.sin(yaw) * Math.cos(cp) * v, Math.sin(cp) * v, -Math.cos(yaw) * Math.cos(cp) * v), p = from.clone(); let t = 0;
+    while (t < 4) { t += 1 / 50; vel.y -= 22 / 50; p.addScaledVector(vel, 1 / 50); if (t > 0.1 && worldSdf(p.x, p.y, p.z) < 0.25) break; }
+    const home = Math.atan2(LAIR.x - from.x, LAIR.z - from.z), going = Math.atan2(p.x - from.x, p.z - from.z), off = Math.abs(Math.atan2(Math.sin(home - going), Math.cos(home - going)));
+    if (perks.throwHome && (Math.hypot(p.x - LAIR.x, p.z - LAIR.z) < 9 || (off < 0.25 && Math.hypot(from.x - LAIR.x, from.z - LAIR.z) < perks.throwing * 1.4))) { p.copy(LAIR).setY(0.4); t = Math.max(0.6, t); }
+    session.act({ k: "throw", from: [from.x, from.y, from.z], to: [p.x, p.y, p.z], secs: t, all: perks.throwAll });
+  }
+}
+const drop1 = (p: THREE.Vector3) => { for (let i = 0; i < 40; i++) { const d = worldSdf(p.x, p.y, p.z); if (d < 0.06) break; p.y -= d * 0.8; } };
+function tick() {
+  if (!started && (input.x || input.y || jumpQueued)) { started = true; }
+  const load = loadOf(world, session.me, team), ps = poseOf(world);
+  setPose({ breath: breathCurve(world.breath), roll: ps.roll, legL: ps.legL, legR: ps.legR, shudder: ps.shudder });
+  let bumped = 0;
   if (outT > 0) {
-    thief.tumble();
-    outT -= STEP;
-    if (outT <= 0) { thief.ragdoll = false; player.reset(); }
+    thief.tumble(); outT -= STEP;
+    if (outT <= 0) { thief.ragdoll = false; player.reset(); if (has(save().levels, "return", 15)) player.fling(_v.set(-3, 9, -5), 0); if (perks.backBurst) fx.cloud(player.pos, 10, 0xfff4d6, 0.5); }
   } else {
-    player.step(STEP, { x: input.x, y: input.y, run: input.run, sneak: input.sneak, jump: jumpQueued && player.mode !== "air", yaw }, load);
-    if (player.jumped) sound.jump();
-    if (player.landed > 5) { sound.land(Math.min(1, player.landed / 20)); shake = Math.max(shake, Math.min(0.5, player.landed / 40)); }
-    if (player.mode !== "air") {
-      stride += player.vel.length() * STEP;
-      if (stride > 1.35) { stride = 0; sound.step(player.sneaking ? 0 : player.running ? 1 : 0.4); }
-    }
+    const live = !paused;
+    player.step(STEP, { x: live ? input.x : 0, y: live ? input.y : 0, run: input.run, sneak: input.sneak, jump: live && jumpQueued && (player.mode !== "air" || player.airJumped < perks.airJumps), yaw, hold: live && input.down("Space") }, load);
+    bumped = player.bump;
+    if (player.jumped) { jumpQueued = false; sound.jump(); if (player.mode === "air" && player.airJumped > 0 && has(save().levels, "double", 5)) fx.cloud(_v.copy(player.pos).setY(player.pos.y - 0.4), 9, 0xffffff, 0.4); }
+    if (player.landed > 5) { sound.land(perks.landing * Math.min(1, player.landed / 20)); shake = Math.max(shake, Math.min(0.5, player.landed / 40)); fx.cloud(_v.copy(player.pos).setY(player.pos.y - 0.3), 5, 0xd9cdb4, 0.3); }
+    if (player.mode !== "air") { stride += player.vel.length() * STEP; if (stride > 1.35) { stride = 0; sound.step((player.sneaking ? 0 : player.running ? 1 : 0.4) * perks.steps); } }
+    if ((puff += STEP) > 0.07) { puff = 0; const p = _v.copy(player.pos).setY(player.pos.y - 0.35); if (player.running && player.mode === "walk" && has(save().levels, "feet", 15)) fx.cloud(p, 1, 0xd9cdb4, 0.28); if (has(save().levels, "touch", 10) && player.vel.lengthSq() > 4) fx.burst(p, 1, 0xffd76a, 0.5, undefined, 0.9, 1, 0.13); }
+    // The sneeze takes everybody who is not holding on.
+    if (sneezeT > 0) { sneezeT -= STEP; if (player.riding && player.moving && !player.sneaking) { player.fling(_v.set((player.pos.x < 0 ? -1 : 1) * 6, 8, 11), 0.8); sneezeT = 0; hud.note("He sneezed you off! Stand still and hold on next time.", 2.8); } }
   }
   if (player.mode !== "air") jumpQueued = false;
-
-  breatheLoot();
-  findTarget();
-  const events: GameEvent[] = [];
-  prying = -1;
-  if (target?.ok) {
-    if (LOOT[world.loot[target.id].type].pry > 0) { if (input.down("KeyE")) prying = target.id; }
-    else if (grabQueued) grab(world, ME, target.id, events);
+  findTarget(); if (!paused) useTools(); wish.clear();
+  const events: GameEvent[] = []; prying = -1; let grabbing = false;
+  if (target?.ok && !paused) {
+    const l = world.loot[target.id];
+    if (pryTime(world, session.me, l) > 0) { if (input.down("KeyE")) prying = target.id; }
+    else if (grabQueued && started) { session.act({ k: "grab", loot: target.id }); grabbing = true; }
   }
-  // Grabbing small things under the open eye counts as moving too.
-  const grabbing = grabQueued && !!target;
   grabQueued = false;
-  if (prying >= 0 && (pryTick += STEP) > 0.16) { pryTick = 0; sound.pry(); fx.burst(lootMeshes[prying].pos, 2, 0xffe9a0, 2); }
-
+  if (prying >= 0 && (pryTick += STEP) > 0.16) { pryTick = 0; sound.pry(); fx.burst(stage.posOf(prying), 2, 0xffe9a0, 2); }
+  Object.assign(report, { id: session.me, x: player.pos.x, y: player.pos.y, z: player.pos.z, emit: outT > 0 ? 0 : player.emit, bump: bumped, moving: outT <= 0 && (player.moving || prying >= 0 || grabbing), sneaking: player.sneaking, ground: player.mode !== "air" && !player.riding, prying, out: outT > 0 });
+  crewReports(); team = hasHelp(world, report, reports);
   if (started) {
-    if (outT <= 0 && inLair()) sell(world, ME, events);
-    const report: Report = {
-      id: ME, emit: player.emit, bump: player.bump, prying,
-      moving: player.moving || prying >= 0 || grabbing, out: outT > 0,
-    };
-    step(world, STEP, [report], events);
+    if (outT <= 0 && carriedBy(world, session.me).length) { if (inLair()) session.act({ k: "sell", at: "home" }); else if (atCart()) session.act({ k: "sell", at: "cart" }); }
+    const pk: Packet = { x: player.pos.x, y: player.pos.y, z: player.pos.z, vx: player.vel.x, vy: player.vel.y, vz: player.vel.z, nx: player.normal.x, ny: player.normal.y, nz: player.normal.z, facing: player.facing, emit: report.emit, bump: 0, prying, flags: flags(report, { climbing: player.mode === "climb", air: player.mode === "air", running: player.running, gliding: player.gliding }) };
+    session.tick(STEP, report, pk, events); world = session.world;
+    if (omenAt > 0 && world.time > omenAt && world.eye === "sleep" && !world.quirk.on) { omenAt = -1; omen = 9; sound.omen(); shake = Math.max(shake, 0.55); if (!save().told.includes("omen")) { save().told.push("omen"); hud.note("What was THAT? It came from behind the hills...", 4); } }
   }
-  events.forEach(onEvent);
-}
-
-function breatheLoot() {
-  for (let i = 0; i < lootMeshes.length; i++) breathe(placed[i].pos, lootMeshes[i].pos);
+  events.forEach(onEvent); bank();
+  if (world.over) finish();
 }
 
 // ---------- drawing ----------
-function drawEyes(dt: number, t: number) {
-  const eye = world.eye;
-  const trembling = eye === "warn" ? Math.sin(t * 55) * 0.05 : 0;
-  // While it hunts, the gaze sweeps; if you have moved, it finds you.
-  const seen = world.caught.length > 0;
-  _v.copy(outT > 0 ? thief.joints[0] : player.pos);
-  if (!seen) { _v.x += Math.sin(t * 2.1) * 9; _v.z += Math.cos(t * 1.7) * 6; }
-  gaze.lerp(_v, 1 - Math.exp(-dt * (seen ? 12 : 4)));
-  eyes.forEach((e, i) => {
-    const want = i === 0 ? (eye === "open" ? 1 : eye === "warn" ? 0.16 : 0) : 0;
-    e.open += (want - e.open) * (1 - Math.exp(-dt * (eye === "open" ? 22 : 9)));
-    e.upper.rotation.x = Math.PI * 0.46 - e.open * Math.PI * 0.78 + trembling;
-    e.lower.rotation.x = Math.PI * (0.86 + e.open * 0.38);
-    // The pupil follows, but never rolls out of sight behind the lids.
-    _look.subVectors(gaze, e.g.position).normalize();
-    const off = _look.angleTo(HEAD_FWD);
-    if (off > MAX_ROLL) _look.lerpVectors(HEAD_FWD, _look, Math.sin(MAX_ROLL) / Math.max(0.3, Math.sin(Math.min(off, Math.PI / 2)))).normalize();
-    e.ball.lookAt(_look.add(e.g.position));
-  });
-  const o = eyes[0].open > 0.4 ? eyes[0].open : 0;
-  const from = eyes[0].g.position;
-  beam.position.copy(from); beam.target.position.copy(gaze); beam.intensity = o * 90;
-  const len = from.distanceTo(gaze) * 1.05;
-  cone.position.copy(from); cone.lookAt(gaze); cone.scale.set(len * 0.06, len * 0.06, len);
-  (cone.material as THREE.MeshBasicMaterial).opacity = o * 0.1; // always drawn, so its shader is ready before the first scare
+const marks = new Map<string, { el: HTMLElement; used: boolean }>();
+function mark(key: string, cls: string, text: string, p: THREE.Vector3, lift: number, clamp: boolean) {
+  let m = marks.get(key); if (!m) { m = { el: document.createElement("div"), used: true }; $("marks").append(m.el); marks.set(key, m); }
+  m.used = true; _n.copy(p).setY(p.y + lift).project(camera); const back = _n.z > 1, off = back || Math.abs(_n.x) > 0.92 || Math.abs(_n.y) > 0.8;
+  if (off && !clamp) { m.el.style.display = "none"; return; }
+  let x = _n.x, y = _n.y; if (off) { if (back) { x = -x; y = -Math.abs(y) - 0.3; } const k = Math.max(Math.abs(x) / 0.92, Math.abs(y) / 0.72); if (k > 1 || back) { x /= Math.max(k, 0.01); y /= Math.max(k, 0.01); } }
+  m.el.style.display = ""; m.el.className = cls; if (m.el.textContent !== text) m.el.textContent = text; m.el.style.transform = `translate(${((x + 1) * 50).toFixed(2)}vw, ${((1 - y) * 50).toFixed(2)}vh) translate(-50%, -100%)`;
 }
-
-function drawCamera(dt: number, t: number) {
+function drawMarks() {
+  for (const m of marks.values()) m.used = false;
+  const mine = carriedBy(world, session.me), lv = save().levels;
+  if (mine.length) mark("home", "home", "Burrow", LAIR, 3.4, true);
+  if (tutorial && world.loot[0].state === "there" && !mine.length && !sold) mark("first", "best", "Steal me", stage.posOf(0), 1.3, true);
+  if (has(lv, "appraiser", 10) && !mine.some((l) => LOOT[l.type].heavy)) { let b = null as null | World["loot"][0]; for (const l of world.loot) if (l.state === "there" && l.type !== "curio" && canTake(world, session.me, l.id) && (!b || valueOf(world, l) > valueOf(world, b))) b = l; if (b) mark("best", "best", b.gold ? `Golden ${LOOT[b.type].name}` : LOOT[b.type].name, stage.posOf(b.id), 1.4, false); }
+  for (const l of world.loot) { if (l.state !== "there") continue; if (l.type === "crown") mark("crown", "home", "The crown", stage.posOf(l.id), 4, false); if (l.curio >= 0 && has(lv, "collector", 10)) mark(`c${l.id}`, "curio", "Curio", stage.posOf(l.id), 1.4, false); }
+  if (world.dog && world.dog.alert > 0.2) mark("dog", "emote", world.dog.alert > 0.8 ? "!" : "?", _v.set(world.dog.x, 0, world.dog.z), 3.4, false);
+  const now = performance.now();
+  for (const [id, o] of others) { const s = room?.remotes.get(id)?.now; if (!s || s.flags & F.out) continue; const e = said.get(id); _v.copy(o.thief.joints[2]); if (e && e.until > now) mark(`n${id}`, "emote", EMOTES[e.n], _v, 0.7, true); else mark(`n${id}`, "name", o.name, _v, 0.6, false); }
+  const e = said.get(session.me); if (e && e.until > now) mark("me", "emote", EMOTES[e.n], thief.joints[2], 0.7, false);
+  for (const [k, m] of marks) if (!m.used) { m.el.remove(); marks.delete(k); }
+}
+function drawOthers(dt: number) {
+  if (!online()) return;
+  for (const [id, o] of others) {
+    const r = room!.remotes.get(id), s = r?.sample(performance.now()); o.thief.group.visible = !!s; if (!s) continue;
+    if (o.out > 0) { o.flown += dt; for (let k = 0; k < Math.max(1, Math.round(dt * 60)); k++) o.thief.tumble(); o.out -= dt; if (o.flown > 0.7 && !(s.flags & F.out)) { o.out = 0; o.thief.ragdoll = false; } }
+    else if (s.flags & F.out) { o.thief.group.visible = false; continue; }
+    const load = loadOf(world, id);
+    if (!o.thief.ragdoll) o.thief.pose({ mode: s.flags & F.climbing ? "climb" : s.flags & F.air ? "air" : "walk", normal: _n.set(s.nx, s.ny, s.nz).normalize(), facing: s.facing, vel: _d.set(s.vx, s.vy, s.vz), sneaking: !!(s.flags & F.sneaking), running: !!(s.flags & F.running), gliding: !!(s.flags & F.gliding), landed: 0 }, _v.set(s.x, s.y, s.z), dt, load.heavy, s.prying >= 0);
+    o.thief.draw(load.items.length - load.hands, dt, world.eye === "open");
+  }
+}
+function aimCamera(dt: number, t: number) {
   _v.copy(outT > 0 ? thief.joints[1] : at).y += 0.9;
   camAt.lerp(_v, 1 - Math.exp(-dt * (outT > 0 ? 6 : 18)));
-  const cp = Math.cos(pitch);
-  const dir = new THREE.Vector3(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
-  // March out from the thief and stop before the camera enters something.
-  const wantD = outT > 0 ? 9 : 6.6;
-  let d = 0.5;
-  while (d < wantD) {
-    const s = worldSdf(camAt.x + dir.x * d, camAt.y + dir.y * d, camAt.z + dir.z * d) - 0.3;
-    if (s < 0.05) break;
-    d += Math.min(s, 0.8);
-  }
-  dist += (Math.min(d, wantD) - dist) * (1 - Math.exp(-dt * (d < dist ? 25 : 5)));
-  camera.position.copy(camAt).addScaledVector(dir, dist);
-  camera.lookAt(camAt);
-  let k = shake * shake * 0.35;
-  if (world.eye === "warn") k += 0.05;
-  if (settings.shake) {
-    camera.position.x += Math.sin(t * 61) * k; camera.position.y += Math.sin(t * 53 + 1) * k;
-    camera.rotation.z += Math.sin(t * 47) * k * 0.06;
-  }
+  const cp = Math.cos(pitch), dir = _d.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp), want = outT > 0 ? 9 : innerHeight > innerWidth ? 8 : 6.6; let d = 0.5;
+  while (d < want) { const s = worldSdf(camAt.x + dir.x * d, camAt.y + dir.y * d, camAt.z + dir.z * d) - 0.3; if (s < 0.05) break; d += Math.min(s, 0.8); }
+  dist += (Math.min(d, want) - dist) * (1 - Math.exp(-dt * (d < dist ? 25 : 5)));
+  camera.position.copy(camAt).addScaledVector(dir, dist); camera.lookAt(_n.copy(camAt).setY(camAt.y + 0.95 * Math.min(1, dist / 5))); rattle(dt, t, world.eye === "warn" ? 0.05 : 0);
+}
+function rattle(dt: number, t: number, extra: number) {
+  const k = shake * shake * 0.35 + extra;
+  if (settings.shake) { camera.position.x += Math.sin(t * 61) * k; camera.position.y += Math.sin(t * 53 + 1) * k; camera.rotation.z += Math.sin(t * 47) * k * 0.06; }
   shake = Math.max(0, shake - dt * 1.8);
 }
-let dist = 6.6;
+function findAim() {
+  aim = null; $("aim").hidden = true; if (!perks.hook || outT > 0) return;
+  camera.getWorldDirection(_d); const p = camera.position.clone().addScaledVector(_d, dist); let far = dist;
+  for (let i = 0; i < 60 && far < perks.hook + dist + 4; i++) { const s = worldSdf(p.x, p.y, p.z); if (s < 0.12) { const l = p.distanceTo(player.pos); worldNormal(p.x, p.y, p.z, _n); if (l < perks.hook && l > 2.5 && _n.y > -0.5) { aim = p.addScaledVector(_n, 0.3); $("aim").hidden = false; $("aim").style.transform = `translate(${innerWidth / 2}px, ${innerHeight / 2}px)`; } return; } p.addScaledVector(_d, Math.max(0.1, s * 0.9)); far += s * 0.9; }
+}
+function drawNight(dt: number, t: number) {
+  at.lerpVectors(player.prev, player.pos, Math.min(1, acc / STEP));
+  const load = loadOf(world, session.me, team), ps = poseOf(world);
+  if (!thief.ragdoll) thief.pose(player, at, dt, load.heavy, prying >= 0);
+  thief.draw(load.items.length - load.hands, dt, world.eye === "open" && outT <= 0);
+  drawOthers(dt); followHead();
+  stage.drawLoot(world, dt, t, (id) => (id === session.me ? thief.hands : others.get(id)?.thief.hands ?? null), false);
+  let eyeOn = outT > 0 ? thief.joints[0] : at; const seen = world.caught.find((id) => id !== session.me); if (seen && !world.caught.includes(session.me)) eyeOn = others.get(seen)?.thief.joints[0] ?? eyeOn;
+  stage.drawFace(world, dt, t, eyeOn, ps.roll); stage.drawAnimals(world, dt, t, levelOf(save().levels, "sheep"));
+  stage.drawRats(dt, t, { n: load.heavy && outT <= 0 ? +has(save().levels, "lift", 5) + +has(save().levels, "lift", 15) : 0, at, dir: player.facing, speed: player.vel.length() });
+  stage.drawRope(player.hooked ? thief.joints[4] : null, player.hooked, has(save().levels, "hook", 10));
+  omen = Math.max(0, omen - dt); stage.drawOmen(Math.min(1, omen / 2, (9 - omen) / 1.5), t);
+  aimCamera(dt, t); findAim(); aimMoon(camAt, 30); drawMarks();
+  hooks = hooks.filter((h) => h > clock); let locked = "";
+  if (world.loot[30].state === "gone" && world.mode === "night" && save().crowns <= world.giant && !world.crown && stage.posOf(30).distanceTo(player.pos) < 6) locked = `The crown is stuck. It comes loose after ${ECONOMY.crownLevels - giantLevels(save().levels, world.giant + 1)} more levels of his gear.`;
+  const peek = world.peek, lit = !!peek && world.eye === "sleep" && !world.quirk.hush && Math.hypot(peek.x - at.x, peek.z - at.z) < QUIRK.peek.radius && outT <= 0;
+  hud.update(dt, { world, me: session.me, perks, rate: rate(), target: world.eye === "open" || outT > 0 ? null : target, locked, hook: hooks.length < perks.hookShots ? 0 : Math.min(...hooks) - clock, calm: settings.calm, team, lit, showTools: true });
+  const asleep = world.eye === "sleep"; sound.update(dt, world.breath, asleep, world.eye === "open", world.noise); sound.tune(world.breath, asleep && started, world.noise, world.giant, load.items.length > 0);
+}
+let breath = 0;
+function drawBurrow(dt: number, t: number) {
+  breath = (breath + dt / 5) % 1; setPose({ breath: breathCurve(breath), roll: 0, legL: 0, legR: 0, shudder: 0 }); followHead();
+  cheer = Math.max(0, cheer - dt); at.copy(LAIR).add(_v.set(-0.4, 0.45, -0.6)); player.facing = porch.rotation.y; player.mode = "walk"; player.normal.set(0, 1, 0); player.vel.set(0, 0, 0); player.sneaking = player.running = player.gliding = false; player.landed = 0;
+  thief.pose(player, at, dt, false, false, cheer > 0 ? 1 : 0); thief.draw(Math.min(8, Math.log10(1 + save().coins) * 2), dt); for (const o of others.values()) o.thief.group.visible = false;
+  stage.drawRats(dt, t, { n: 0, at, dir: 0, speed: 0 }); stage.drawRope(null, null, false); stage.drawOmen(0, t);
+  const tall = innerHeight > innerWidth, w = innerWidth, h = innerHeight, shelves = tab === "shelf" && save().curios.length > 0, panel = $("panel").getBoundingClientRect();
+  const from = porch.localToWorld(shelves ? _v.set(4.2, 3.2, 12) : _v.set(Math.sin(t * 0.12) * 0.8, 3.9, tall ? 15 : 14)).clone(), to = porch.localToWorld(shelves ? _v.set(7.2, 2.5, 2) : _v.set(0.3, 2, 1)).clone();
+  if (performance.now() - shopAt < 60) { camera.position.copy(from); shopLook.copy(to); } camera.position.lerp(from, 1 - Math.exp(-dt * 4)); shopLook.lerp(to, 1 - Math.exp(-dt * 4)); camera.lookAt(shopLook);
+  if (tall) camera.setViewOffset(w, h, 0, Math.round(panel.height / 2), w, h); else camera.setViewOffset(w, h, Math.round(panel.width / 2), 0, w, h);
+  rattle(dt, t, 0); aimMoon(LAIR, 22); stage.drawFace(SLEEPING, dt, t, at, 0); sound.update(dt, breath, true, false, 0); sound.tune(breath, true, 0, save().giant - 1, false);
+}
+const shopLook = new THREE.Vector3(), SLEEPING = new Solo({}).world;
 
-let pausedAt = 0;
-let acc = 0, last = performance.now(), clock = 0;
 function frame(now: number) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  resize();
-  const sens = 0.0023 * settings.sensitivity;
-  if (!paused && !world.over) {
-    yaw -= input.dx * sens;
-    pitch = Math.max(-1.2, Math.min(1.35, pitch + input.dy * sens));
-    if (input.hit("Space")) jumpQueued = true;
-    if (input.hit("KeyE")) grabQueued = true;
-    if (input.hit("Escape", "KeyP")) setPaused(true);
-    acc += dt;
-    while (acc >= STEP) { acc -= STEP; tick(); if (world.over) break; }
-    if (!input.down("Space")) jumpQueued = false;
-  } else if (world.over && input.hit("Enter", "Space", "KeyE")) again();
-  else if (paused && now - pausedAt > 300 && input.hit("Escape", "KeyP")) setPaused(false);
-  input.endFrame();
-  if (!paused) { clock += dt; draw(dt, clock); }
-  renderer.render(scene, camera);
+  const ms = now - last, dt = Math.min(0.1, ms / 1000); last = now; resize(); keepUp(ms);
+  if (view === "load" || loading) { input.endFrame(); return; }
+  if (view === "story") { clock += dt; time.value = clock; story?.update(dt); if (story?.done) void closeStory(); input.endFrame(); return; }
+  if (view === "play") {
+    const stop = paused && !online(), sens = 0.0023 * settings.sensitivity;
+    if (!paused) {
+      yaw -= input.dx * sens; pitch = Math.max(-1.2, Math.min(1.35, pitch + input.dy * sens));
+      if (input.hit("Space")) jumpQueued = true; if (input.hit("KeyE")) grabQueued = true;
+      for (const k of ["KeyQ", "KeyF", "KeyG", "KeyR"]) if (input.hit(k)) wish.add(k);
+      for (let i = 0; i < 6; i++) if (input.hit(`Digit${i + 1}`)) emote(i);
+      if (input.hit("Escape", "KeyP")) setPaused(true);
+    } else if (now - pausedAt > 300 && input.hit("Escape", "KeyP")) setPaused(false);
+    if (!stop && !ended) { acc += dt; while (acc >= STEP) { acc -= STEP; tick(); if (ended || view !== "play") { acc = 0; break; } } if (!input.down("Space")) jumpQueued = false; }
+    if (!stop) { clock += dt; time.value = clock; fx.update(dt); if (view === "play") drawNight(dt, clock); }
+  } else { clock += dt; time.value = clock; fx.update(dt); drawBurrow(dt, clock); if (room?.lobby.starts) redraw(); }
+  lampLight.intensity = 55 + Math.sin(clock * 9) * 2 + Math.sin(clock * 23) * 1.5;
+  input.endFrame(); renderer.render(scene, camera);
 }
 
-function draw(dt: number, t: number) {
-  at.lerpVectors(player.prev, player.pos, acc / STEP);
-  const load = loadOf(world, ME);
-  if (!thief.ragdoll) thief.pose(player, at, dt, load.heavy, prying >= 0);
-  thief.draw(load.items.length - (load.heavy ? 1 : 0));
-  world.loot.forEach((l, i) => {
-    const m = lootMeshes[i];
-    const big = l.state === "carried" && LOOT[l.type].heavy;
-    m.o.visible = l.state === "there" || big;
-    m.glow.visible = l.state === "there";
-    if (big) { m.o.position.copy(thief.hands); m.o.scale.setScalar(0.5); }
-    else {
-      m.o.position.copy(m.pos).addScaledVector(placed[i].normal, 0.12); m.o.scale.setScalar(1);
-      if (l.pry > 0) m.o.position.addScaledVector(placed[i].normal, 0.35 * (l.pry / LOOT[l.type].pry));
-      m.glow.position.copy(m.pos);
-    }
-  });
-  fx.update(dt);
-  drawEyes(dt, t); drawCamera(dt, t);
-  moon.target.position.copy(camAt); moon.position.copy(camAt).add(_v.set(24, 42, 26));
-  sound.update(dt, world.breath, world.eye === "sleep", world.eye === "open", world.noise);
-  hud.update(world, ME, dt, world.eye === "open" || outT > 0 ? null : target);
-}
-
-function resize() {
-  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, 2);
-  if (canvas.width === Math.floor(w * r) && canvas.height === Math.floor(h * r)) return;
-  renderer.setPixelRatio(r); renderer.setSize(w, h, false);
-  camera.aspect = w / h; camera.updateProjectionMatrix();
-}
-
-// ---------- pause ----------
-const el = (id: string) => document.getElementById(id) as HTMLInputElement;
+// ---------- menus ----------
+const field = (id: string) => $(id) as HTMLInputElement;
 function setPaused(on: boolean) {
-  if (world.over || paused === on) return;
-  paused = on; pausedAt = performance.now(); el("pause").hidden = !on; input.release(); sound.mute(on);
-  if (on) document.exitPointerLock?.(); else void input.lock();
+  if (view !== "play" || ended || paused === on) return;
+  paused = on; pausedAt = performance.now(); $("pause").hidden = !on; input.release(); if (!online()) sound.mute(on);
+  $("home").textContent = online() ? "Leave the crew and go home" : "Go home with what is sold";
+  if (on) { document.exitPointerLock?.(); $("resume").focus(); } else { (document.activeElement as HTMLElement | null)?.blur(); void input.lock(); }
 }
-el("sVol").value = String(settings.volume); el("sSens").value = String(settings.sensitivity); el("sShake").checked = settings.shake;
-el("sVol").oninput = () => { settings.volume = +el("sVol").value; sound.volume = settings.volume; saveSettings(settings); };
-el("sSens").oninput = () => { settings.sensitivity = +el("sSens").value; saveSettings(settings); };
-el("sShake").onchange = () => { settings.shake = el("sShake").checked; saveSettings(settings); };
-el("resume").onclick = () => setPaused(false);
-el("restart").onclick = () => { setPaused(false); newRound(); };
-canvas.addEventListener("click", () => { if (!paused && !world.over) void input.lock(); });
-document.addEventListener("pointerlockchange", () => {
-  if (input.locked) hud.hideHelp(); else if (!world.over) setPaused(true);
-});
-addEventListener("blur", () => { if (started) setPaused(true); });
+field("sVol").value = String(settings.volume); field("sSens").value = String(settings.sensitivity); field("sShake").checked = settings.shake; field("sMusic").checked = settings.music; field("sCalm").checked = settings.calm;
+field("sVol").oninput = () => { settings.volume = +field("sVol").value; sound.volume = settings.volume; if (online()) sound.setVolume(settings.volume); saveSettings(settings); };
+field("sSens").oninput = () => { settings.sensitivity = +field("sSens").value; saveSettings(settings); };
+for (const [id, k] of [["sShake", "shake"], ["sMusic", "music"], ["sCalm", "calm"]] as const) field(id).onchange = () => { settings[k] = field(id).checked; sound.musicOn = settings.music; saveSettings(settings); };
+$("resume").onclick = () => setPaused(false); $("tpause").onclick = () => setPaused(true);
+$("home").onclick = () => { $("pause").hidden = true; paused = false; sound.mute(false); if (online()) { room!.leave(); drop(); } world.over = true; finish(true); };
+$("skip").onclick = () => story?.skip();
+$("say").onclick = () => { $("emotes").hidden = !$("emotes").hidden; };
+$("emotes").innerHTML = EMOTES.map((e, i) => `<button data-e="${i}">${e}</button>`).join(""); $("emotes").onclick = (e) => { const n = (e.target as HTMLElement).dataset.e; if (n) emote(+n); };
+const go = () => { if (performance.now() - shopAt < 350) return; sound.click(); void start(pick, mode); };
+$("next").onclick = go;
+$("tabs").onclick = (e) => { const t = (e.target as HTMLElement).closest("button")?.dataset.tab as Tab | undefined; if (!t) return; tab = t; sound.click(); redraw(); if (t === "friends") void loadBoards(); };
+$("amount").onclick = (e) => { const n = (e.target as HTMLElement).dataset.n; if (!n) return; amount = n === "max" ? "max" : +n; sound.click(); redraw(); };
+$("nights").onclick = (e) => { const b = (e.target as HTMLElement).closest("button"); if (!b) return; if (b.dataset.giant) { pick = +b.dataset.giant - 1; mode = "night"; } else mode = b.dataset.mode as Mode; sound.click(); redraw(); };
+$("page").onclick = (e) => {
+  const b = (e.target as HTMLElement).closest("button"); if (!b) return;
+  if (b.dataset.buy) buy(b.dataset.buy);
+  else if (b.dataset.color) { save().color = +b.dataset.color; repaint(); keeper.keep(); room?.room.setMyData({ look: save().color, levels: save().levels }); redraw(); }
+  else if (b.dataset.do === "create" || b.dataset.do === "quick") void gather(b.dataset.do);
+  else if (b.dataset.do === "join") void gather("join", field("codeIn").value);
+  else if (b.dataset.do === "invite") void invite();
+  else if (b.dataset.do === "leave") { room?.leave(); drop(); session = new Solo({}); roomMessage = ""; redraw(); }
+  else if (b.dataset.do === "signin") void patchApi()?.signIn({ reason: "Keep your burrow on every device" }).then(async (p) => { if (p) { signedIn = true; await keeper.load(); pick = save().giant - 1; repaint(); openShop(); } }).catch(() => { /* closed */ });
+};
+$("page").addEventListener("keydown", (e) => { if (e.code === "Enter" && e.target === document.getElementById("codeIn")) void gather("join", field("codeIn").value); });
+let hero = thief;
+function repaint() { const t = new Thief(COLORS[save().color % 6]); t.wear(save().levels); scene.remove(hero.group); hero = t; scene.add(t.group); Object.assign(thief, t); }
+canvas.addEventListener("click", () => { if (view === "play" && !paused) void input.lock(); });
+document.addEventListener("pointerlockchange", () => { if (!input.locked && view === "play" && !ended) setPaused(true); });
+addEventListener("blur", () => { if (view === "play" && started && !online()) setPaused(true); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { if (view === "play") bank(); keeper.keep(); void keeper.flush(); if (!online()) { if (view === "play") setPaused(true); else sound.mute(true); } } else if (view !== "play") sound.mute(false); });
+addEventListener("pagehide", () => { if (view === "play") bank(); keeper.keep(); void keeper.flush(); });
+addEventListener("qualitychange", () => applyQuality());
 
-if (import.meta.env.DEV) Object.assign(window, { game: {
-  get world() { return world; }, player, thief, camera, renderer, loot: lootMeshes, scene,
-  get yaw() { return yaw; }, look(y: number, p: number) { yaw = y; pitch = p; }, put(x: number, y: number, z: number) { player.pos.set(x, y, z); player.prev.copy(player.pos); }, get out() { return outT; }, get paused() { return paused; },
-} });
-// Build every shader and draw once now, not in the middle of the first scare.
-resize(); draw(0, 0); renderer.compile(scene, camera); renderer.render(scene, camera);
-last = performance.now();
-requestAnimationFrame(frame);
+if (import.meta.env.DEV) {
+  addEventListener("keydown", (e) => { // shortcuts that a release does not have: coins, and on to the next giant
+    if (e.code === "F8") { save().coins += 1000 * 60 ** (save().giant - 1); redraw(); }
+    if (e.code === "F9" && save().giant < 6) { save().giant++; save().crowns = save().giant - 1; save().coins = 0; pick = save().giant - 1; openShop(); }
+  });
+  Object.assign(window, { game: {
+    get world() { return world; }, get view() { return view; }, get save() { return save(); }, get out() { return outT; }, get paused() { return paused; }, get yaw() { return yaw; }, get room() { return room; }, get perks() { return perks; }, get loading() { return loading; }, get reports() { return reports; },
+    player, thief, camera, renderer, scene, others, get loot() { return stage.pieces; }, look(y: number, p: number) { yaw = y; pitch = p; }, put(x: number, y: number, z: number) { player.pos.set(x, y, z); player.prev.copy(player.pos); player.vel.set(0, 0, 0); player.mode = "air"; player.riding = false; },
+    set(o: object) { Object.assign(save(), o); keeper.keep(); pick = save().giant - 1; openShop(); }, start, buy, openShop, redraw, NOISE, TEAM_REACH, headToWorld, groundHeight,
+  } });
+}
+
+// ---------- here we go ----------
+async function boot() {
+  const wanted = keeper.load(); applyQuality(); resize();
+  await wanted; const s = save(), p = patchApi(); pick = s.giant - 1; if (s.color) repaint();
+  try { signedIn = !!(await p?.getPlayer()); } catch { /* a guest */ }
+  await showGiant(s.giant - 1); stage.furnish(s.levels, s.curios);
+  // The rats kept busy, a little.
+  const hours = s.last ? Math.min(ECONOMY.offlineHours, (Date.now() - s.last) / 3.6e6) : 0, rats = levelOf(s.levels, "rats");
+  if (rats && hours > 0.15) { const c = hours * ECONOMY.offlinePerHour * ECONOMY.firstRound * rate() * (0.4 + rats * 0.03); s.coins += c; tally = `<h1>Welcome back</h1><p>Your rats found ${short(c)} coins while you were away.</p>`; keeper.keep(); }
+  let code: string | null = null; try { code = (await p?.getLaunch())?.room ?? null; } catch { /* no invitation */ }
+  view = "shop";
+  if (code) { openShop(); await gather("join", code); tab = room ? "gear" : "friends"; if (!room || session !== room) redraw(); }
+  else if (s.rounds === 0) await start(0, "night"); else openShop();
+  renderer.compile(scene, camera); last = performance.now(); requestAnimationFrame(frame);
+  requestAnimationFrame(() => requestAnimationFrame(() => { $("loading").classList.add("done"); setTimeout(() => $("loading").remove(), 500); }));
+}
+boot().catch((e) => { console.error(e); $("loading").innerHTML = "<p>The giant did not load. Reload the page to try again.</p>"; });

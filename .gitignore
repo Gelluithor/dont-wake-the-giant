@@ -3,3 +3,5 @@ dist/
 shots/
 .env
 .DS_Store
+/server/
+/dist-dev/

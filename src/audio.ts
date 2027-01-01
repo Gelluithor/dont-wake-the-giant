@@ -5,8 +5,8 @@ export class Sound {
   private noiseBuf!: AudioBuffer;
   private snoreGain!: GainNode; private snoreFilter!: BiquadFilterNode; private flutter!: GainNode;
   private tensionGain!: GainNode;
-  private beat = 0;
-  volume = 0.7;
+  private beat = 0; private music!: GainNode; private step16 = -1; private bar = 0;
+  volume = 0.7; musicOn = true;
 
   start() {
     if (this.ctx) { if (this.ctx.state === "suspended") void this.ctx.resume(); return; }
@@ -17,6 +17,8 @@ export class Sound {
     const b = (this.noiseBuf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate));
     const d = b.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+
+    this.music = c.createGain(); this.music.gain.value = 0.9; this.music.connect(this.out);
 
     // Snore: filtered noise chopped by a slow flutter.
     const src = c.createBufferSource(); src.buffer = b; src.loop = true;
@@ -35,6 +37,26 @@ export class Sound {
     }
     this.tensionGain.connect(this.out);
   }
+  /** One breath is two bars of four: the snore is the metronome. Each giant has his own tune. */
+  tune(phase: number, asleep: boolean, noise: number, giant: number, busy: boolean) {
+    if (!this.ctx || !this.musicOn) return;
+    if (!asleep) { this.step16 = -1; return; }
+    const s = Math.floor(phase * 16);
+    if (s === this.step16) return;
+    if (s < this.step16) this.bar = (this.bar + 1) % 4;
+    this.step16 = s;
+    const T = TUNES[giant % TUNES.length], root = T.root + T.chords[this.bar], f = (n: number) => 440 * 2 ** ((n - 69) / 12), note = (d: number) => root + T.scale[((d % T.scale.length) + T.scale.length) % T.scale.length] + 12 * Math.floor(d / T.scale.length);
+    const b = T.bass[s % 8]; if (b !== 9) this.pluck(f(note(b) - 12), 0.34, 0.15, "triangle");
+    const m = T.tune[this.bar % 2][s]; if (m !== 99) this.pluck(f(note(m) + 12), 0.28, 0.06, T.wave);
+    if (s % 4 === 2) this.tick(0.03); if (busy && s % 2) this.tick(0.018 + noise * 0.0003);
+  }
+  private pluck(f: number, len: number, vol: number, type: OscillatorType) {
+    const c = this.ctx!, t = c.currentTime, o = c.createOscillator(), g = c.createGain(), l = c.createBiquadFilter();
+    l.type = "lowpass"; l.frequency.setValueAtTime(f * 6, t); l.frequency.exponentialRampToValueAtTime(f * 1.6, t + len);
+    o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    o.connect(l).connect(g).connect(this.music); o.start(t); o.stop(t + len + 0.02);
+  }
+  private tick(vol: number) { this.hiss(6500, 5200, 0.045, vol, 2); }
   setVolume(v: number) { this.volume = v; if (this.ctx) this.out.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03); }
   mute(on: boolean) { if (this.ctx) this.out.gain.setTargetAtTime(on ? 0 : this.volume, this.ctx.currentTime, 0.05); }
 
@@ -95,5 +117,36 @@ export class Sound {
   open() { this.tone(1320, 1240, 0.5, 0.18, "square"); this.tone(1400, 1310, 0.5, 0.18, "square"); this.tone(80, 40, 0.5, 0.6, "sine"); }
   close() { this.tone(300, 120, 0.5, 0.18, "sine"); }
   blow() { this.hiss(260, 1300, 1.3, 0.9, 0.7, 0.16); this.hiss(90, 300, 1.1, 0.6, 0.7, 0.1, "lowpass"); this.tone(900, 180, 1.4, 0.12, "sine", 0.15); }
+  gold() { [1319, 1568, 1976, 2637, 3136].forEach((f, i) => this.tone(f, f, 0.35, 0.1, "sine", i * 0.06)); }
+  curio() { [523, 659, 784, 988, 1175].forEach((f, i) => this.tone(f, f, 0.5, 0.1, "triangle", i * 0.09)); }
+  buy(n: number) { const f = 392 * 2 ** (Math.min(20, n) / 24); this.tone(f, f, 0.1, 0.16, "square"); this.tone(f * 1.5, f * 1.5, 0.18, 0.14, "triangle", 0.06); this.hiss(3000, 5000, 0.1, 0.06); }
+  milestone() { [392, 523, 659, 784, 1047].forEach((f, i) => { this.tone(f, f, 0.4, 0.15, "triangle", i * 0.08); this.tone(f * 2, f * 2, 0.3, 0.05, "sine", i * 0.08 + 0.03); }); }
+  no() { this.tone(170, 120, 0.16, 0.16, "square"); }
+  click() { this.tone(520, 430, 0.05, 0.09); }
+  sneezeIn(len: number) { this.hiss(500, 1800, len, 0.35, 1.4, len * 0.9); this.tone(190, 420, len, 0.16, "sawtooth"); }
+  sneeze() { this.hiss(2600, 300, 0.7, 1, 0.5, 0.01); this.tone(360, 70, 0.4, 0.5, "sawtooth"); }
+  rumble(len = 1.6, vol = 0.5) { this.hiss(70, 110, len, vol, 0.6, len * 0.4, "lowpass"); this.tone(44, 34, len, vol * 0.7, "sine"); }
+  stomp() { this.tone(95, 32, 0.28, 0.7, "sine"); this.hiss(300, 80, 0.2, 0.35, 0.8); }
+  bark(near: number) { for (const d of [0, 0.15]) { this.tone(420, 190, 0.11, 0.3 * near, "sawtooth", d); this.tone(640, 260, 0.08, 0.16 * near, "square", d); } }
+  baa() { for (let i = 0; i < 6; i++) this.tone(430 + (i % 2) * 45, 400 + (i % 2) * 40, 0.09, 0.15, "sawtooth", i * 0.075); }
+  hook(quiet: boolean) { this.tone(700, 1500, 0.16, quiet ? 0.05 : 0.14, "square"); this.hiss(1500, 4000, 0.2, 0.1); }
+  puff() { this.hiss(900, 300, 0.3, 0.3, 0.7, 0.03); }
+  powder() { [1568, 1319, 1047, 784, 659].forEach((f, i) => this.tone(f, f * 0.98, 0.5, 0.08, "sine", i * 0.1)); this.puff(); }
+  dodge() { this.tone(300, 1200, 0.18, 0.2, "sine"); this.tone(1200, 1200, 0.3, 0.1, "triangle", 0.14); }
+  emote(n: number) { const f = [660, 440, 880, 520, 760, 350][n] ?? 600; this.tone(f, f * 1.3, 0.1, 0.12, "triangle"); this.tone(f * 1.3, f * 1.1, 0.12, 0.1, "triangle", 0.09); }
+  /** Something far bigger than him breathes out, beyond the hills. */
+  omen() { this.hiss(60, 95, 3.4, 0.75, 1, 1.5, "lowpass"); this.tone(38, 27, 3.2, 0.5, "sawtooth"); this.tone(57, 41, 3, 0.25, "sine", 0.1); }
+  fanfare() { [[392, 0], [392, 0.16], [392, 0.32], [523, 0.48], [659, 0.8], [587, 1.0], [659, 1.2], [784, 1.45]].forEach(([f, d]) => { this.tone(f, f, 0.45, 0.16, "sawtooth", d); this.tone(f / 2, f / 2, 0.5, 0.14, "triangle", d); }); }
+  whoosh() { this.hiss(200, 2400, 1.6, 0.35, 0.8, 1); }
   end() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, f, 0.3, 0.16, "triangle", i * 0.11)); }
 }
+
+/** Scale degrees; 9 in the bass and 99 in the tune are rests. */
+const TUNES: { root: number; scale: number[]; chords: number[]; bass: number[]; tune: number[][]; wave: OscillatorType }[] = [
+  { root: 50, scale: [0, 2, 3, 5, 7, 9, 10], chords: [0, 0, 5, -2], bass: [0, 9, 9, 4, 0, 9, 4, 9], tune: [[0, 99, 2, 99, 4, 99, 99, 2, 99, 99, 1, 99, 0, 99, 99, 99], [4, 99, 99, 5, 99, 4, 2, 99, 1, 99, 2, 99, 99, 99, 99, 99]], wave: "triangle" },
+  { root: 53, scale: [0, 2, 4, 7, 9], chords: [0, -3, 5, 7], bass: [0, 9, 3, 9, 0, 9, 3, 3], tune: [[2, 99, 2, 3, 99, 2, 99, 1, 0, 99, 99, 99, 1, 99, 99, 99], [3, 99, 3, 4, 99, 3, 99, 2, 1, 99, 2, 99, 99, 99, 99, 99]], wave: "square" },
+  { root: 48, scale: [0, 2, 4, 5, 7, 9, 11], chords: [0, 9, 5, 7], bass: [0, 9, 4, 9, 2, 9, 4, 9], tune: [[4, 4, 99, 5, 99, 4, 99, 2, 99, 2, 3, 99, 4, 99, 99, 99], [6, 99, 5, 99, 4, 99, 3, 99, 2, 99, 1, 99, 0, 99, 99, 99]], wave: "square" },
+  { root: 52, scale: [0, 2, 3, 7, 8], chords: [0, 0, -4, -2], bass: [0, 9, 9, 9, 3, 9, 9, 9], tune: [[4, 99, 99, 99, 3, 99, 99, 99, 2, 99, 99, 1, 99, 99, 99, 99], [5, 99, 99, 4, 99, 99, 3, 99, 99, 99, 2, 99, 99, 99, 99, 99]], wave: "sine" },
+  { root: 50, scale: [0, 2, 4, 5, 7, 9, 10], chords: [0, 5, 0, 7], bass: [0, 9, 4, 4, 0, 9, 4, 9], tune: [[0, 2, 4, 99, 4, 99, 2, 99, 5, 99, 4, 99, 99, 99, 99, 99], [4, 5, 6, 99, 4, 99, 2, 99, 1, 99, 0, 99, 99, 99, 99, 99]], wave: "triangle" },
+  { root: 47, scale: [0, 1, 4, 5, 7, 8, 11], chords: [0, 0, 1, -2], bass: [0, 9, 0, 4, 9, 4, 0, 9], tune: [[0, 99, 1, 99, 2, 99, 1, 99, 0, 99, 99, 99, 4, 99, 99, 99], [5, 99, 4, 99, 2, 99, 1, 99, 2, 99, 99, 99, 0, 99, 99, 99]], wave: "sawtooth" },
+];

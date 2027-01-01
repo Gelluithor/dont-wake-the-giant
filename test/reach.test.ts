@@ -1,38 +1,18 @@
-// Every piece of loot can be walked and climbed to from the burrow, and carried back.
+// Every piece of loot on every giant can be reached from the burrow and carried back.
 import test from "node:test";
 import assert from "node:assert/strict";
-import type * as THREE from "three";
-import { MOVE } from "../shared/config.ts";
-import { LAIR, LAIR_R, SPOTS, breathCurve, headToWorld, placeSpots, setBreath, worldSdf } from "../src/giant.ts";
-import { Player } from "../src/player.ts";
-
-const placed = placeSpots();
-// The straight line to the earring ends under his jaw: the way up is over the beard and the cheek.
-const VIA: Record<string, THREE.Vector3[]> = { earring: [headToWorld(3.6, -7, 8), headToWorld(4.8, -1.5, 6.5)] };
-function travel(p: Player, to: { x: number; y: number; z: number }, near: number, flat: boolean, seed: number) {
-  let best = 1e9, since = 0, detour = 0, side = 1, rnd = seed;
-  for (let t = 0; t < 45; t += 1 / 60) {
-    setBreath(breathCurve((t / 5) % 1));
-    const d = Math.hypot(p.pos.x - to.x, flat ? 0 : p.pos.y - to.y, p.pos.z - to.z);
-    if (d < near) return t;
-    if (d < best - 0.05) { best = d; since = 0; } else since += 1 / 60;
-    if (since > 1.2 && detour <= 0) { rnd = (rnd * 16807) % 2147483647; side = rnd % 2 ? 1 : -1; detour = 0.6 + (rnd % 100) / 40; since = 0; best = d + 3; }
-    detour -= 1 / 60;
-    const yaw = Math.atan2(p.pos.x - to.x, p.pos.z - to.z);
-    p.step(1 / 60, { x: detour > 0 ? side : 0, y: detour > 0 ? 0.35 : 1, run: false, sneak: false, jump: false, yaw }, { speed: 1 });
-    assert.ok(worldSdf(p.pos.x, p.pos.y, p.pos.z) > 0.1 && Number.isFinite(p.pos.x), "never inside the giant");
+import { SPOT_TYPES } from "../shared/config.ts";
+import type { LootType } from "../shared/config.ts";
+import { playNight } from "./bot.ts";
+import { perksOf } from "../shared/perks.ts";
+const giants = process.env.GIANT ? [Number(process.env.GIANT)] : [0, 1, 2, 3, 4, 5];
+for (const giant of giants) SPOT_TYPES.forEach((type, i) => test(`giant ${giant + 1}, ${type} ${i}`, () => {
+  let last = null;
+  // Only this one thing is there tonight; the bot has to bring it home.
+  for (let seed = 1; seed < 7; seed++) {
+    const spots = SPOT_TYPES.map((t, k): LootType => (k === i ? t : "crumb"));
+    last = playNight({ giant, seed, spots: type === "curio" ? SPOT_TYPES : spots, only: i, crown: type === "crown", seconds: 170, perks1: perksOf({ nerves: 20 }) });
+    if (last.sold > 0) return;
   }
-  return Infinity;
-}
-SPOTS.forEach((s, i) => test(`${i} ${s.type}`, (t) => {
-  let there = Infinity, back = Infinity;
-  for (let seed = 1; seed < 8 && back === Infinity; seed++) {
-    const p = new Player();
-    there = 0;
-    for (const v of VIA[s.type] ?? []) there += travel(p, v, 2, false, seed * 31);
-    there += travel(p, placed[i].pos, MOVE.reach - 0.1, false, seed * 7919);
-    if (there < Infinity) back = travel(p, LAIR, LAIR_R - 0.5, true, seed * 104729);
-  }
-  t.diagnostic(`there ${there.toFixed(1)}s, back ${back.toFixed(1)}s`);
-  assert.ok(there < 60 && back < 60);
+  assert.fail(`never got home: picked ${last!.picked}, stuck ${last!.stuck}`);
 }));
