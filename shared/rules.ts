@@ -2,7 +2,7 @@
 // plain data only: the same code runs on the page (solo) and in patch's game server (co-op).
 import {
   BREATH_SECONDS, COINS_PER_VALUE, CREW_PAY, DAWN, LIGHTER, DREAM, ENDLESS, EYE, GOLD, LOOT, LOST_RESPAWN, MOVE, MULTIPLIER, NOISE,
-  PERFECT, PLACES, QUIRK, REST, ROUND_SECONDS, SACK, SPOT_TYPES, TEAM_REACH, TUTORIAL_EYE,
+  PERFECT, PLACES, QUIRK, REST, ROUND_SECONDS, SACK, SPOT_TYPES, TEAM_REACH,
 } from "./config.ts";
 import type { LootType } from "./config.ts";
 import { CARD, SUIT, isBig, modsOf } from "./cards.ts";
@@ -45,6 +45,7 @@ export interface World {
   eyeLen: number;
   wakes: number;
   safeEye: boolean;
+  /** In the tutorial: when he wakes for practice. -1 in every real night. */
   tutorialAt: number;
   breath: number;
   caught: string[];
@@ -168,7 +169,7 @@ export function createWorld(o: NewWorld = {}): World {
   const w: World = {
     mode, giant, time: 0, left: mode === "endless" ? 0 : o.seconds ?? (m.seconds || ROUND_SECONDS), over: false,
     noise: 0, eye: "sleep", eyeT: 0, eyeLen: 0, wakes: 0,
-    safeEye: false, tutorialAt: o.tutorial ? TUTORIAL_EYE.latest : -1,
+    safeEye: false, tutorialAt: o.tutorial ? 1e9 : -1,
     breath: 0, caught: [], earned: 0, sold: 0, best: 0, crown: false,
     lives: mode === "endless" ? ENDLESS.lives : -1, heat: 0, wanted: [],
     quirk: { on: "", t: 0, next: 12, side: 1, hush: 0 },
@@ -285,7 +286,6 @@ export const pryTime = (w: World, id: string, l: Loot) => LOOT[l.type].pry * (l.
 function take(w: World, id: string, l: Loot, out: GameEvent[]) {
   l.state = "carried"; l.by = id; l.pry = 0; l.at = null; l.until = modsOf(w.card).slip && l.type !== "crown" && l.curio < 0 ? w.time + modsOf(w.card).slip : 0;
   if (!perk(w, id).softPick) addNoise(w, NOISE.pickup);
-  if (w.tutorialAt >= 0) w.tutorialAt = Math.min(w.tutorialAt, w.time + TUTORIAL_EYE.afterPickup);
   out.push({ k: "pick", id, loot: l.id, type: l.type, count: carriedBy(w, id).length, gold: l.gold, curio: l.curio });
 }
 function gone(w: World, l: Loot, secs: number) {
@@ -303,7 +303,7 @@ function cash(w: World, id: string, items: Loot[], mult: number, cut: number, ca
   const value = (loot * mult * bonusOf(w, id) + inside) * cut * COINS_PER_VALUE;
   const gold = items.some((l) => l.gold), curios = items.filter((l) => l.curio >= 0).map((l) => l.curio);
   const crown = items.some((l) => l.type === "crown");
-  for (const l of items) gone(w, l, w.mode === "endless" && canShine(l) ? LOOT[l.type].respawn || 50 : LOOT[l.type].respawn * (l.type === "crumb" ? modsOf(w.card).crumbBack : 1) || -1);
+  for (const l of items) gone(w, l, w.tutorialAt >= 0 ? 4 : w.mode === "endless" && canShine(l) ? LOOT[l.type].respawn || 50 : LOOT[l.type].respawn * (l.type === "crumb" ? modsOf(w.card).crumbBack : 1) || -1);
   const paid = value * crewPay(w);
   w.earned += paid; w.sold += items.length; w.best = Math.max(w.best, paid);
   out.push({ k: "sell", id, count: items.length, mult, value: paid, curios, cart, gold, sack });
@@ -475,7 +475,7 @@ export function step(w: World, dt: number, reports: Report[], out: GameEvent[], 
   if (w.over) return;
   const endless = w.mode === "endless";
   w.time += dt;
-  w.left += endless ? dt : -dt;
+  if (w.tutorialAt < 0) w.left += endless ? dt : -dt;
   w.eyeT += dt;
   if (endless) w.heat = Math.floor(w.time / ENDLESS.heatEvery);
   // He holds his breath while he is awake.
@@ -540,7 +540,7 @@ export function step(w: World, dt: number, reports: Report[], out: GameEvent[], 
       const lesson = w.tutorialAt >= 0 && w.time >= w.tutorialAt;
       if (loud || lesson) {
         w.safeEye = w.tutorialAt >= 0;
-        w.tutorialAt = -1;
+        if (w.safeEye) w.tutorialAt = 1e9;
         w.noise = NOISE.max;
         w.eye = "warn"; w.eyeT = 0;
         w.eyeLen = w.safeEye ? EYE.warn * 1.4

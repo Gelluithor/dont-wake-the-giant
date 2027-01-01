@@ -32,11 +32,15 @@ export interface Seat { levels: Levels; giant: number; crowns: number; curios: n
 interface Memory {
   world: World | null; seats: Record<string, Seat>; reports: Record<string, Report>; seen: Record<string, number>;
   phase: "lobby" | "play" | "shop"; giant: number; mode: Mode; round: number; ticks: number; starts: number; dirty: boolean; recorded: boolean; card: string; pity: number;
+  /** A crew of beginners: the tutorial, and who is through with it. */
+  learn: boolean; learnt: string[];
 }
 export type ToServer =
   | { t: "hello"; seat: Seat }
   | { t: "act"; a: Act }
-  | { t: "start"; giant: number; mode: Mode; card?: string; pity?: number }
+  | { t: "start"; giant: number; mode: Mode; card?: string; pity?: number; learn?: boolean }
+  | { t: "practice" }
+  | { t: "learnt"; end?: boolean }
   | { t: "emote"; n: number };
 /** What changes all the time. Loot only goes along when something about it changed. */
 export interface Snap { t: "s"; w: Partial<World>; pry: [number, number][]; loot?: World["loot"] }
@@ -55,7 +59,7 @@ export interface RoomLike {
 }
 const mem = (r: RoomLike) => {
   const m = r.memory as unknown as Memory;
-  if (!m.seats) Object.assign(m, { world: null, seats: {}, reports: {}, seen: {}, phase: "lobby", giant: 0, mode: "night", round: 0, ticks: 0, starts: 0, dirty: false, recorded: false, card: "", pity: 0 });
+  if (!m.seats) Object.assign(m, { world: null, seats: {}, reports: {}, seen: {}, phase: "lobby", giant: 0, mode: "night", round: 0, ticks: 0, starts: 0, dirty: false, recorded: false, card: "", pity: 0, learn: false, learnt: [] });
   return m;
 };
 /** Nobody gets levels for giants they have not reached. */
@@ -77,12 +81,12 @@ function begin(r: RoomLike, m: Memory) {
   const owned = new Set(host.curios);
   const card = m.mode === "daily" ? dailyCard(daily.day) : m.card;
   m.world = createWorld({
-    extras: true, card, pity: m.pity, suited: CARD[card] ? suits(CARD[card], m.mode === "daily" ? DAILY_LEVELS : host.levels) : 0,
+    tutorial: m.learn, extras: !m.learn, card, pity: m.pity, suited: CARD[card] ? suits(CARD[card], m.mode === "daily" ? DAILY_LEVELS : host.levels) : 0,
     mode: m.mode, giant: m.giant, seed: m.mode === "daily" ? daily.seed : Math.floor(r.now() % 2147483647), perks,
-    crown: Object.values(m.seats).some((s) => s.crowns <= m.giant && giantLevels(s.levels, m.giant + 1) >= ECONOMY.crownLevels),
-    curios: CURIOS.map((c, i) => (c.giant === m.giant + 1 && !owned.has(i) ? i : -1)).filter((i) => i >= 0),
+    crown: !m.learn && Object.values(m.seats).some((s) => s.crowns <= m.giant && giantLevels(s.levels, m.giant + 1) >= ECONOMY.crownLevels),
+    curios: m.learn ? [] : CURIOS.map((c, i) => (c.giant === m.giant + 1 && !owned.has(i) ? i : -1)).filter((i) => i >= 0),
   });
-  m.reports = {}; m.phase = "play"; m.round++; m.starts = 0; m.recorded = false; m.dirty = false;
+  m.learnt = []; m.reports = {}; m.phase = "play"; m.round++; m.starts = 0; m.recorded = false; m.dirty = false;
   r.send({ t: "round", world: m.world, round: m.round } satisfies FromServer);
   r.setData({ phase: m.phase, giant: m.giant, mode: m.mode });
 }
@@ -98,6 +102,7 @@ export const server = {
     const m = mem(r);
     if (m.world) { leave(m.world, p.id); m.dirty = true; }
     delete m.seats[p.id]; delete m.reports[p.id]; delete m.seen[p.id];
+    graduated(r, m);
   },
   message(r: RoomLike, p: Player, msg: ToServer) {
     const m = mem(r);
@@ -120,9 +125,12 @@ export const server = {
       m.giant = Math.max(0, Math.min(top - 1, Math.floor(Number(msg.giant) || 0)));
       m.mode = msg.mode === "daily" || msg.mode === "endless" ? msg.mode : "night";
       m.card = typeof msg.card === "string" && CARD[msg.card] ? msg.card : ""; m.pity = Math.max(0, Math.min(1000, Math.floor(Number(msg.pity) || 0)));
-      // Alone there is nobody to wait for.
-      if (r.players.length < 2) begin(r, m); else { m.starts = r.now() + 3000; lobby(r, m); }
-    } else if (msg.t === "emote") r.send({ t: "emote", id: p.id, n: Math.max(0, Math.min(5, Math.floor(Number(msg.n) || 0))) } satisfies FromServer);
+      m.learn = msg.learn === true && m.mode === "night"; if (m.learn) { m.giant = 0; m.card = ""; }
+      // Alone there is nobody to wait for, and a lesson starts at once.
+      if (r.players.length < 2 || m.learn) begin(r, m); else { m.starts = r.now() + 3000; lobby(r, m); }
+    } else if (msg.t === "practice") { const w = m.world; if (w && m.phase === "play" && w.tutorialAt >= 0 && w.eye === "sleep") w.tutorialAt = w.time; }
+    else if (msg.t === "learnt") { if (!m.learn || m.phase !== "play") return; if (!m.learnt.includes(p.id)) m.learnt.push(p.id); if (msg.end && p.id === r.host) m.learnt = r.players.map((x) => x.id); graduated(r, m); }
+    else if (msg.t === "emote") r.send({ t: "emote", id: p.id, n: Math.max(0, Math.min(5, Math.floor(Number(msg.n) || 0))) } satisfies FromServer);
   },
   stream(r: RoomLike, p: Player, b: Uint8Array) {
     const q = unpack(b), m = mem(r);
@@ -152,6 +160,10 @@ export const server = {
     if (w.over) await finish(r, m, w);
   },
 };
+/** The lesson is over once everybody here has learnt everything. */
+function graduated(r: RoomLike, m: Memory) {
+  if (m.learn && m.phase === "play" && m.world && m.learnt.length && r.players.every((p) => !m.seats[p.id] || m.learnt.includes(p.id))) m.world.over = true;
+}
 function flush(r: RoomLike, _m: Memory, e: GameEvent[]) { r.send({ t: "e", e } satisfies FromServer); }
 async function finish(r: RoomLike, m: Memory, w: World) {
   m.phase = "shop";

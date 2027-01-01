@@ -63,7 +63,9 @@ export class Online implements Session {
   private add(id: string, name: string | null) { if (id !== this.me) this.remotes.set(id, new Remote(id, name ?? "Thief")); }
   private post(m: ToServer) { try { this.room.send(m); } catch { /* reconnecting: what matters is sent again */ } }
   hello() { this.post({ t: "hello", seat: this.seat() }); }
-  start(giant: number, mode: Mode, card = "", pity = 0) { this.post({ t: "start", giant, mode, card, pity }); }
+  start(giant: number, mode: Mode, card = "", pity = 0, learn = false) { this.post({ t: "start", giant, mode, card, pity, learn }); }
+  practice() { this.post({ t: "practice" }); }
+  learnt(end = false) { this.post({ t: "learnt", end }); }
   emote(n: number) { this.post({ t: "emote", n }); }
   /** The server answers in a moment: do not ask for the same thing every frame meanwhile. */
   act(a: Act) {
@@ -93,7 +95,7 @@ export class Online implements Session {
   tick(dt: number, r: Report, p: Packet, out: GameEvent[]) {
     const w = this.world;
     if (!w.over) {
-      w.time += dt; w.left = Math.max(0, w.left + (w.mode === "endless" ? dt : -dt)); w.eyeT += dt;
+      w.time += dt; if (w.tutorialAt < 0) w.left = Math.max(0, w.left + (w.mode === "endless" ? dt : -dt)); w.eyeT += dt;
       if (w.eye === "sleep" || w.eye === "closing") w.breath = (w.breath + dt / BREATH_SECONDS) % 1;
       if (w.quirk.on) w.quirk.t += dt;
       for (const l of w.loot) if (l.state === "air") l.back -= dt;

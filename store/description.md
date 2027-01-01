@@ -13,5 +13,5 @@ Climb a sleeping giant, grab what you can carry, and get it home to your burrow.
 
 Keyboard and mouse: WASD, Shift to run, C to sneak, Space to jump, E to steal. Touch controls on phones.
 
-# Changelog 0.2.0
-A new painted look, three cards to choose from before every night, wishes, perfect freezes, dream cookies, mystery sacks, the dawn rush and four shortcuts you build on each giant.
+# Changelog 0.3.0
+A title screen, and a tutorial that teaches one thing at a time. Both work with friends from the very first click: open a crew, send the link, learn it together. New sounds all over: a giant who really snores, grass and cloth under your feet, coins that ring, and a meadow that goes silent when his eye opens.

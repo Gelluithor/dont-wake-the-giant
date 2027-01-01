@@ -11,14 +11,14 @@ Climb him, grab something shiny, carry it to your burrow, buy better gear, come 
 | ![FREEZE!](store/shots/2-freeze.jpg) | ![Two players](store/shots/3-crew.jpg) |
 | ![Strider in the snow](store/shots/4-strider.jpg) | ![The burrow](store/shots/7-burrow.jpg) |
 
-Three.js, TypeScript and Vite. Every model, texture and sound in the game is made in code; see [CREDITS.md](CREDITS.md).
+Three.js, TypeScript and Vite. Every model, texture and tune is made in code, and so are the sounds, with a few public-domain recordings; see [CREDITS.md](CREDITS.md).
 
     npm install
     npm run dev                # http://localhost:5180
     npm run build              # dist/ and server/room.js, Patch's game server
     npm test                   # rules, nights, economy, saves, rooms, shortcuts, and that every piece of loot can be reached
     node test/play.mjs first|blown|shop|tricks|camp|modes|fps   # real key presses; needs the dev server
-    node test/together.mjs play|drop|host|crown                 # two windows in one room; needs `pch dev` on dist-dev
+    node test/together.mjs play|drop|host|crown|learn              # two windows in one room; needs `pch dev` on dist-dev
     node tools/economy.ts      # how many rounds 600 levels take at 0.6x, 1x and 1.5x pay
     node test/marathon.mjs 4   # nights in a row from an empty save, played with real keys
     node test/slow.mjs 4 <url> # start and frames on a slowed processor; node test/sound.mjs measures loudness

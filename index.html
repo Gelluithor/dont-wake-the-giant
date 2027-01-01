@@ -20,6 +20,7 @@
     <div id="coins">0</div>
   </div>
   <div id="sub"></div>
+  <div id="lesson" role="status" hidden></div>
   <div id="marks"></div>
   <div id="aim" hidden></div>
   <div id="shout" role="status"></div>
@@ -38,8 +39,15 @@
 </div>
 <div id="emotes" hidden></div>
 <div id="wipe" hidden></div>
+<section id="menu" hidden aria-label="Main menu">
+  <h1 aria-label="Don't Wake the Giant"><span>Don't Wake</span><span>the <b>Giant</b></span></h1>
+  <nav><button id="mPlay">Play</button><button id="mFriends">Play with friends</button><button id="mLearn">How to play</button><button id="mSettings">Settings</button></nav>
+  <div id="mCrew" hidden></div>
+  <p id="mWhere"></p>
+</section>
 <section id="shop" hidden aria-label="Burrow">
   <div id="tally"></div>
+  <button id="toMenu">Main menu</button>
   <div id="panel">
     <nav id="tabs" role="tablist"><button role="tab" data-tab="gear">Gear</button><button role="tab" data-tab="shelf">Shelves</button><button role="tab" data-tab="friends">Friends</button></nav>
     <div id="purse"><span id="money"></span><span id="amount" role="group" aria-label="Levels per purchase"><button data-n="1">x1</button><button data-n="5">x5</button><button data-n="max">MAX</button></span></div>
@@ -50,7 +58,7 @@
 <section id="story" hidden><div id="storyText"></div><button id="skip">Skip</button></section>
 <section id="pause" hidden aria-label="Paused">
   <div class="tag">
-    <h2>Shhh. Paused.</h2>
+    <h2 id="pTitle">Shhh. Paused.</h2>
     <label>Volume <input id="sVol" type="range" min="0" max="1" step="0.05" /></label>
     <label>Music <input id="sMusic" type="checkbox" /></label>
     <label>Look sensitivity <input id="sSens" type="range" min="0.2" max="3" step="0.1" /></label>

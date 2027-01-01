@@ -43,3 +43,12 @@ test("a server tick is cheap and its memory small", async () => {
   const r = fake(); for (const id of "abcd") r.in(id); r.say("a", { t: "start", giant: 0, mode: "night" }); await r.go(3.2); for (const id of "abcd") r.move(id, { flags: F.moving, emit: 6 });
   const t = performance.now(); for (let i = 0; i < 300; i++) await server.tick(r); const ms = (performance.now() - t) / 300; assert.ok(ms < 1, `${ms} ms`); assert.ok(JSON.stringify(r.memory).length < 60000, String(JSON.stringify(r.memory).length));
 });
+test("the lesson is shared: it starts at once, wakes him on request and ends when everybody is through", async () => {
+  const r = fake(); r.in("a"); r.in("b"); r.say("a", { t: "start", giant: 0, mode: "night", learn: true }); assert.ok(r.world(), "no countdown"); assert.ok(r.world().tutorialAt > 1e8);
+  const left = r.world().left; r.move("a", {}); r.move("b", {}); await r.go(5); assert.equal(r.world().left, left, "no clock"); assert.equal(r.world().eye, "sleep");
+  r.say("b", { t: "practice" }); await r.go(0.5); assert.equal(r.world().eye, "warn", "anybody can ask for a practice wake"); await r.go(5);
+  r.say("a", { t: "learnt" }); await r.go(0.2); assert.equal(r.world().over, false, "waits for b"); r.in("c"); r.say("b", { t: "learnt", end: true }); await r.go(0.2); assert.equal(r.world().over, false, "a guest cannot end it for others, and c came late");
+  r.out("c"); await r.go(0.2); assert.equal(r.world().over, true, "the one it waited for has left");
+  r.say("a", { t: "start", giant: 0, mode: "night", learn: true }); assert.equal(r.world().over, false); r.say("a", { t: "learnt", end: true }); await r.go(0.2); assert.equal(r.world().over, true, "the host can skip it for all");
+  r.say("a", { t: "start", giant: 0, mode: "night" }); await r.go(3.2); assert.equal(r.world().tutorialAt, -1, "then a real night"); r.say("a", { t: "practice" }); await r.go(0.5); assert.equal(r.world().eye, "sleep", "where nobody can wake him by request");
+});

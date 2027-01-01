@@ -39,7 +39,7 @@ test("warnings get shorter but never under the minimum", () => {
   assert.equal(lens[0], EYE.warn); assert.ok(lens[1] < lens[0]); assert.equal(Math.min(...lens), EYE.warnMin);
 });
 test("the first lesson never punishes and does not count as a wake", () => {
-  const w = world(["crumb"], { tutorial: true }); grab(w, "a", 0);
+  const w = world(["crumb"], { tutorial: true }), left = w.left; grab(w, "a", 0); until(w, idle, () => false, 20); assert.equal(w.eye, "sleep"); assert.equal(w.left, left); w.tutorialAt = w.time;
   const all = until(w, { ...run, emit: 0 }, () => w.eye === "closing");
   assert.ok(all.some((e) => e.k === "caught" && e.safe)); assert.equal(carriedBy(w, "a").length, 1); assert.equal(w.wakes, 0);
 });

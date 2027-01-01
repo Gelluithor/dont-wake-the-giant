@@ -104,8 +104,6 @@ export const LOST_RESPAWN = 12;
 
 export const MULTIPLIER = { perItem: 0.25, max: 3 };
 
-/** The first eye of a player's first round: early, and it does not punish. */
-export const TUTORIAL_EYE = { afterPickup: 2.2, latest: 14 };
 
 export const BREATH_SECONDS = 5;
 

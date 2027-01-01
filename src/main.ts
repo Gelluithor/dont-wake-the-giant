@@ -23,6 +23,7 @@ import { Player } from "./player.ts";
 import { Keeper, patchApi } from "./save.ts";
 import { loadSettings, saveSettings } from "./settings.ts";
 import { Sound } from "./audio.ts";
+import { Lesson, STEPS } from "./lesson.ts";
 import { Story, wipe } from "./story.ts";
 import { mood, present, warm } from "./paint.ts";
 import { board, campAt, drawCamp, setCamp } from "./camp.ts";
@@ -39,11 +40,11 @@ const player = new Player(), thief = new Thief(COLORS[0]); scene.add(thief.group
 const _v = new THREE.Vector3(), _d = new THREE.Vector3(), _n = new THREE.Vector3(), at = new THREE.Vector3(), camAt = SPAWN.clone();
 
 // ---------- where we are ----------
-let view: "load" | "play" | "shop" | "story" = "load";
+let view: "load" | "menu" | "play" | "shop" | "story" = "load";
 let session: Session = new Solo({}), room: Online | null = null, story: Story | null = null;
 let world: World = session.world, perks = NO_PERKS;
 let started = false, paused = false, pausedAt = 0, loading = false, ended = 0;
-let tutorial = false, banked = 0, gained = 0, sold = 0, found: number[] = [], tally = "";
+let lesson: Lesson | null = null, learnt = 0, banked = 0, gained = 0, sold = 0, found: number[] = [], tally = "";
 let yaw = 0.35, pitch = 0.16, dist = 6.6, outT = 0, shake = 0, stride = 0, pryTick = 0, puff = 0;
 let target: { id: number; ok: boolean } | null = null, prying = -1, hooks: number[] = [], aim: THREE.Vector3 | null = null, omenAt = -1, omen = 0, sneezeT = 0;
 let acc = 0, last = performance.now(), clock = 0, jumpQueued = false, grabQueued = false;
@@ -59,37 +60,39 @@ const inLair = () => Math.hypot(player.pos.x - LAIR.x, player.pos.z - LAIR.z) < 
 const seat = (): Seat => ({ levels: save().levels, giant: save().giant, crowns: save().crowns, curios: save().curios, look: save().color });
 
 // ---------- a night ----------
-async function start(g: number, m: Mode, card = "") {
+async function start(g: number, m: Mode, card = "", learn = false) {
   if (loading || view === "story") return;
-  if (room) { room.start(g, m, card, save().pity); return; }
+  if (room) { room.start(g, m, card, save().pity, save().rounds === 0 && m === "night"); return; }
   const s = save(), day = dailyOf(Date.now()); if (m === "daily") g = day.giant;
-  tutorial = s.rounds === 0 && m === "night";
+  const tutorial = learn || (s.rounds === 0 && m === "night"); if (tutorial) g = 0;
   const gear = m === "daily" ? DAILY_LEVELS : s.levels; perks = perksOf(gear); if (m === "daily") card = dailyCard(day.day);
   session = new Solo({
-    mode: m, giant: g, seed: m === "daily" ? day.seed : (Math.random() * 2 ** 31) | 0, tutorial, seconds: tutorial ? 60 : undefined, perks: { me: perks },
+    mode: m, giant: g, seed: m === "daily" ? day.seed : (Math.random() * 2 ** 31) | 0, tutorial, perks: { me: perks },
     extras: !tutorial, card, suited: CARD[card] ? suits(CARD[card], gear) : 0, pity: s.pity,
-    crown: s.crowns <= g && giantLevels(s.levels, g + 1) >= ECONOMY.crownLevels,
-    curios: CURIOS.map((c, i) => (c.giant === g + 1 && !s.curios.includes(i) ? i : -1)).filter((i) => i >= 0),
+    crown: !tutorial && s.crowns <= g && giantLevels(s.levels, g + 1) >= ECONOMY.crownLevels,
+    curios: tutorial ? [] : CURIOS.map((c, i) => (c.giant === g + 1 && !s.curios.includes(i) ? i : -1)).filter((i) => i >= 0),
   });
   await enterNight();
 }
 async function enterNight() {
   const mine = session; loading = true; world = session.world;
-  if (view === "shop") void input.lock();
+  if (view === "shop" || view === "menu") void input.lock();
   try { await showGiant(world.giant); } catch { loading = false; roomMessage = "That giant could not be loaded. Check the connection and try again."; openShop(); return; }
   if (mine !== session) return;
-  loading = false; world = session.world;
+  loading = false; world = session.world; lesson = world.tutorialAt >= 0 ? new Lesson() : null;
+  // Somebody who knows all this only keeps the beginners company.
+  if (lesson && online() && !room!.room.isHost && save().rounds > 0) { lesson.at = STEPS.length; lesson.done = true; room!.learnt(); }
   perks = perksOf(world.mode === "daily" ? DAILY_LEVELS : save().levels);
   player.perks = perks; player.reset(); thief.ragdoll = false; thief.group.visible = true; thief.wear(save().levels);
   banked = world.earned; gained = sold = 0; found = []; started = online(); outT = 0; prying = -1; hooks = []; ended = 0; omen = 0; sneezeT = 0; later = []; lastTick = 0; raiseCamp(world.giant);
   omenAt = world.mode === "night" && save().giant < 6 && save().rounds >= 2 ? 35 + Math.random() * 60 : -1;
   stage.setNight(world, save().crowns > world.giant, save().levels); stage.furnish(save().levels, save().curios); setAppraiser(has(save().levels, "appraiser", 5));
   yaw = 0.3; pitch = 0.16; camAt.copy(SPAWN); acc = 0; camera.clearViewOffset();
-  for (const id of ["shop", "emotes"]) $(id).hidden = true; $("hud").hidden = false; hud.clear(); input.active = true; input.calm(); $("touch").hidden = !isTouch(); $("say").hidden = !online();
+  for (const id of ["menu", "shop", "emotes"]) $(id).hidden = true; $("lesson").hidden = !lesson; $("hud").classList.toggle("learning", !!lesson); learnt = 0; $("hud").hidden = false; hud.clear(); input.active = true; input.calm(); $("touch").hidden = !isTouch(); $("say").hidden = !online();
   view = "play"; story = null; (document.activeElement as HTMLElement | null)?.blur();
-  hud.help(save().rounds < 4 ? ["WASD Move", "Mouse Look", "Shift Run", "C Sneak", "Space Jump", "E Steal", "Esc Pause"].map((x) => { const [k, ...t] = x.split(" "); return `<kbd>${k}</kbd>${t.join(" ")}`; }).join("") + (online() ? "<kbd>1-6</kbd>Talk" : "") : online() ? "<kbd>1-6</kbd>Talk" : "");
+  hud.help(lesson ? (isTouch() ? "" : `<kbd>Esc</kbd>${!online() || room!.room.isHost ? "Pause, or skip the tutorial" : "Pause"}`) : save().rounds < 4 ? ["WASD Move", "Mouse Look", "Shift Run", "C Sneak", "Space Jump", "E Steal", "Esc Pause"].map((x) => { const [k, ...t] = x.split(" "); return `<kbd>${k}</kbd>${t.join(" ")}`; }).join("") + (online() ? "<kbd>1-6</kbd>Talk" : "") : online() ? "<kbd>1-6</kbd>Talk" : "");
   const tip = `tip${world.giant}`;
-  if (tutorial) hud.note("There's a crumb right in front of you. Take it!", 6);
+  if (lesson) teach();
   else if (!save().told.includes(tip) && world.giant) { save().told.push(tip); hud.note(GIANTS[world.giant].tip, 6); }
   else if (world.mode === "daily") hud.note(`Today's giant, the same for the whole world. ${CARD[world.card]?.text ?? ""}`, 5);
   else if (CARD[world.card]) { hud.shout(CARD[world.card].name, "trick", 1.8); hud.note(CARD[world.card].text, 5); }
@@ -98,13 +101,42 @@ async function enterNight() {
 }
 /** Paid out at once, so a closed tab never costs anybody a haul. */
 function bank() {
+  if (lesson) return; // practice loot is paid once, at the end
   const d = world.earned - banked; if (d <= 0) return;
   banked = world.earned; const c = d * rate(); gained += c; save().coins += c; keeper.keep();
 }
+/** The card with the current step of the tutorial. */
+function teach() {
+  if (!lesson) return;
+  const s = lesson.step, words = lesson.hint || (isTouch() ? s.touch : s.id === "look" && !input.locked ? "Hold the mouse button and drag." : s.keys), n = s.id === "haul" ? ` <em>${Math.min(2, carriedBy(world, session.me).length)}/2</em>` : "";
+  const html = lesson.done ? (online() && !world.over ? "<h2>Help your friends</h2><p>The lesson ends when everybody has done every step.</p>" : "<h2>You are a real thief now</h2><p>Let's see what the haul buys.</p>") : `<h2>${s.title}${n}</h2><p>${esc(words).replace(/\[(\w+)\]/g, "<kbd>$1</kbd>")}</p><div>${STEPS.map((_, i) => `<i class="${i < lesson!.at ? "on" : i === lesson!.at ? "now" : ""}"></i>`).join("")}</div>`;
+  const el = $("lesson"); if (el.dataset.h === html) return;
+  const fresh = el.dataset.step !== String(lesson.at); el.dataset.h = html; el.dataset.step = String(lesson.at); el.innerHTML = html;
+  if (fresh) { el.classList.remove("in"); void el.offsetWidth; el.classList.add("in"); }
+}
+/** Where the tutorial points: the crumb first, later the closest small thing up on him. */
+function lessonTarget() {
+  const id = lesson!.step.id, mine = carriedBy(world, session.me).length; if (lesson!.done || mine >= 2 || id === "look" || id === "sneak" || (mine && (id === "freeze" || id === "sell"))) return -1;
+  const up = id === "climb" || id === "haul"; let best = -1, d = 1e9;
+  if (!up && world.loot[0].state === "there") best = 0;
+  else for (const l of world.loot) { if (l.state !== "there" || pryTime(world, session.me, l) > 0) continue; const p = stage.posOf(l.id), k = p.distanceTo(player.pos); if (up && id === "climb" && p.y < 2.5) continue; if (k < d) { d = k; best = l.id; } }
+  return best;
+}
+function lessonMark() { const i = lessonTarget(); if (i >= 0) mark("first", "best", lesson!.step.id === "climb" ? "Up here" : "Steal me", stage.posOf(i), 1.3, true); }
+/** The tutorial is over, finished or skipped. Only the very first one pays and counts as a night. */
+function graduate(skipped: boolean) {
+  if (ended) return; ended = performance.now(); const s = save(), first = s.rounds === 0; lesson = null;
+  if (first) {
+    s.rounds = 1; s.coins += Math.max(ECONOMY.firstRoundMinimum, Math.min(ECONOMY.firstRound, Math.floor(world.earned * rate())));
+    for (const t of ["home", "freeze"]) if (!skipped && !s.told.includes(t)) s.told.push(t);
+    tally = skipped ? "<h1>Your burrow</h1><p>Steal things from the giant, bring them here, and freeze when his eye opens. The tutorial waits in the main menu.</p>" : "<h1>That's all there is to it</h1>"; keeper.keep(); void keeper.flush();
+  }
+  input.release(); sound.end(); setTimeout(() => { if (view === "play") first || room ? openShop() : openMenu(); }, skipped ? 0 : 500);
+}
 function finish(wentHome = false) {
+  if (lesson) { graduate(!lesson.done); return; }
   if (ended) return; ended = performance.now();
   bank(); const s = save();
-  if (tutorial && s.coins < ECONOMY.firstRoundMinimum) { gained += ECONOMY.firstRoundMinimum - s.coins; s.coins = ECONOMY.firstRoundMinimum; }
   const empty = gained < 1, w = world, score = Math.round(w.earned);
   s.rounds++; if (w.mode === "night") s.card = w.card; let extra = "", title = w.mode === "endless" ? `You lasted ${mmss(w.left)}` : empty ? "Home, with empty pockets" : wentHome ? "Home early" : "Home before sunrise";
   if (w.mode === "night") s.best.night = Math.max(s.best.night, gained);
@@ -114,7 +146,7 @@ function finish(wentHome = false) {
   if (w.extras && w.mode !== "endless" && w.jobs.length) { const done = w.jobs.length - (w.job ? 1 : 0); if (done) extra += `<p>${done === 1 ? "One wish of the fence" : `${done} wishes of the fence`} came true.</p>`; }
   if (found.length) extra += `<p class="new">New on the shelf: ${found.map((i) => CURIOS[i].name).join(", ")}.</p>`;
   const crowned = w.crown && s.crowns === w.giant && giantLevels(s.levels, w.giant + 1) >= ECONOMY.crownLevels;
-  tally = `<h1>${title}</h1><div class="big coin">${short(Math.ceil(gained))}</div><p>${sold ? `${sold} ${sold === 1 ? "piece" : "pieces"} sold, best trip ${short(Math.ceil(w.best * rate()))}.` : "Nothing sold. Bring loot to the burrow before the clock runs out."}</p>${tutorial ? "<p>Spend it. Then go back for more.</p>" : ""}${extra}`;
+  tally = `<h1>${title}</h1><div class="big coin">${short(Math.ceil(gained))}</div><p>${sold ? `${sold} ${sold === 1 ? "piece" : "pieces"} sold, best trip ${short(Math.ceil(w.best * rate()))}.` : "Nothing sold. Bring loot to the burrow before the clock runs out."}</p>${extra}`;
   if (crowned) {
     s.crowns++; if (s.crowns < 6) { s.giant = s.crowns + 1; s.coins = 0; pick = s.giant - 1; tally = `<h1>Say hello to ${GIANTS[s.giant - 1].name}</h1><p>Your old coins are crumbs down here, so you start from nothing. Your gear stays, and his loot is worth five times as much.</p>`; }
     else { s.finale = true; tally = "<h1>Every crown is yours</h1><p>Endless raids are open: no dawn, three strikes, and he sleeps lighter by the hour.</p>"; }
@@ -133,11 +165,21 @@ async function closeStory() { const s = story; if (!s) return; story = null; loa
 // ---------- the burrow ----------
 function openShop() {
   document.exitPointerLock?.(); input.active = false; input.release(); view = "shop"; shopAt = performance.now(); paused = false; $("pause").hidden = true;
-  $("hud").hidden = $("touch").hidden = $("emotes").hidden = true; $("vignette").className = ""; $("shop").hidden = false; camera.clearViewOffset();
+  $("hud").hidden = $("touch").hidden = $("emotes").hidden = true; $("vignette").className = ""; $("menu").hidden = true; $("shop").hidden = false; camera.clearViewOffset();
   thief.ragdoll = false; outT = 0; player.reset(); thief.wear(save().levels); stage.furnish(save().levels, save().curios); setPose({ roll: 0, legL: 0, legR: 0, shudder: 0 });
   for (const p of stage.pieces) p.obj.visible = p.pillar.visible = p.star.visible = false;
   if (pick > save().giant - 1) pick = save().giant - 1;
   raiseCamp(shown.giant); redraw(); focusGo();
+}
+/** The title, over the sleeping giant. Everything starts here, except a friend's invitation. */
+function openMenu() {
+  document.exitPointerLock?.(); input.active = false; input.release(); view = "menu"; shopAt = performance.now(); paused = false; lesson = null;
+  for (const id of ["pause", "hud", "touch", "emotes", "shop"]) $(id).hidden = true; $("vignette").className = ""; $("menu").hidden = false; camera.clearViewOffset();
+  thief.ragdoll = false; thief.group.visible = true; outT = 0; player.reset(); thief.wear(save().levels); setPose({ roll: 0, legL: 0, legR: 0, shudder: 0 });
+  for (const p of stage.pieces) p.obj.visible = p.pillar.visible = p.star.visible = false;
+  const s = save(); raiseCamp(shown.giant); $("mPlay").textContent = s.rounds ? "Continue" : "Play";
+  $("mWhere").textContent = s.rounds ? `${GIANTS[s.giant - 1].name}, giant ${s.giant} of 6. ${short(Math.floor(s.coins))} coins in the burrow.` : "Your first night comes with a short tutorial.";
+  crewOpen = !!room; if (!room) roomMessage = ""; drawCrew(); if (!crewOpen) $("mPlay").focus({ preventScroll: true });
 }
 const focusGo = () => (($("cards").hidden ? $("next") : $("cards").querySelector("button")) as HTMLElement | null)?.focus({ preventScroll: true });
 /** What stands on this giant: the crew builds with whoever has the most of his gear. */
@@ -148,12 +190,30 @@ function raiseCamp(g: number) {
   setCamp(builtBy(n));
 }
 const hand = () => (mode === "night" && save().rounds >= 2 ? deal(save().rounds, save().card, CURIOS.some((c, i) => c.giant === pick + 1 && !save().curios.includes(i))) : []);
+/** The crew on the title screen: open to friends from the very first second, tutorial included. */
+function drawCrew() {
+  $("mCrew").hidden = !crewOpen; $("menu").querySelector("nav")!.hidden = crewOpen; $("mWhere").hidden = crewOpen; if (!crewOpen) return;
+  const el = $("mCrew"), fresh = save().rounds === 0, r = room?.room, code = (document.getElementById("mCode") as HTMLInputElement | null)?.value ?? "", typing = document.activeElement?.id === "mCode", was = (document.activeElement as HTMLElement | null)?.dataset?.m;
+  const host = r?.players.find((p) => p.id === r.host)?.name ?? "the leader", busy = roomMessage.endsWith("…");
+  const html = !patchApi()?.has("rooms") ? `<p>Playing together works when the game is opened on Patch.</p>` : `${r ? `<h2>Your crew</h2><ul>${r.players.map((p) => `<li><i style="background:#${COLORS[colorOf(p.id)].toString(16).padStart(6, "0")}"></i>${esc(p.name ?? "Thief")}${p.id === r.me.id ? " (you)" : ""}${p.connected ? "" : ", reconnecting"}</li>`).join("")}${Array.from({ length: Math.max(0, 4 - r.players.length) }, () => "<li class=\"free\"><i></i>Free spot</li>").join("")}</ul>
+    <button data-m="go" class="main" ${r.isHost || !fresh ? "" : "disabled"}>${r.isHost ? (fresh ? (r.players.length > 1 ? "Start together" : "Start, friends can join later") : "To the burrow") : fresh ? `Waiting for ${esc(host)}` : "To the burrow"}</button><button data-m="invite">Copy invite link</button><p>Or tell them the code: <b>${r.code}</b></p>` : `<button data-m="create" class="main" ${busy ? "disabled" : ""}>Start a crew</button>`}
+    ${!r || r.players.length < 2 ? `<form><input id="mCode" maxlength="6" placeholder="CODE" aria-label="Room code" autocomplete="off" /><button data-m="join">Join a friend</button></form>` : ""}` ;
+  const all = `${html}${roomMessage ? `<p role="status">${esc(roomMessage)}</p>` : ""}<button data-m="back">${r ? "Leave the crew" : "Back"}</button>`;
+  if (el.dataset.h === all) return; el.dataset.h = all; el.innerHTML = all;
+  const box = document.getElementById("mCode") as HTMLInputElement | null; if (box) { box.value = code; if (typing) box.focus(); }
+  if (was) (el.querySelector(`[data-m="${was}"]`) as HTMLElement | null)?.focus({ preventScroll: true }); else if (!typing) (el.querySelector(".main") as HTMLElement | null)?.focus({ preventScroll: true });
+}
+let crewOpen = false;
 function redraw() {
+  if (view === "menu") { drawCrew(); return; }
   if (view !== "shop") return;
+  const green = save().rounds <= 1 && !Object.keys(save().levels).length, rich = green && save().coins >= ECONOMY.firstRoundMinimum;
+  $("shop").classList.toggle("buyfirst", rich); $("shop").classList.toggle("gofirst", save().rounds === 1 && !green); $("toMenu").hidden = !!room;
+  const coach = rich ? "<p><b>Spend it first.</b> Buy the glowing upgrade: with a Better Fence, everything you steal pays more.</p>" : save().rounds === 1 ? "<p><b>Now for real.</b> You have three minutes until sunrise.</p>" : save().rounds === 2 && !room ? "<p><b>Pick a card.</b> Each one changes the night, for better and worse.</p>" : "";
   const s = save(), boss = !room || room.room.isHost, lob = room?.lobby, left = lob?.starts ? Math.max(0, Math.ceil((lob.starts - room!.room.now()) / 1000)) : 0;
   const people = room ? room.room.players.map((p) => ({ name: p.name ?? "Thief", me: p.id === room!.me, host: p.id === room!.room.host, here: p.connected, color: colorOf(p.id) })) : [];
   const today = dailyOf(Date.now()).giant, what = mode === "daily" ? `Rob today's giant` : mode === "endless" ? "Start an endless raid" : `Rob ${GIANTS[pick].name}`;
-  drawShop({ save: s, tab, amount, giant: pick + 1, mode, tally: `${tally || "<h1>Your burrow</h1>"}${goals(s).map((g) => `<p>${esc(g)}</p>`).join("")}`,
+  drawShop({ save: s, tab, amount, giant: pick + 1, mode, tally: `${tally || "<h1>Your burrow</h1>"}${coach}${(coach && s.rounds < 2 ? [] : goals(s)).map((g) => `<p>${esc(g)}</p>`).join("")}`,
     next: left ? `Starting in ${left}` : boss ? what : `Waiting for ${esc(people.find((p) => p.host)?.name ?? "the leader")}`, canStart: boss && !left && !loading,
     where: keeper.where === "account" ? "Saved to your Patch account." : patchApi() ? "Saved in this browser. Sign in and it follows you anywhere." : "Saved in this browser.", trouble: keeper.trouble, signedIn, patch: !!patchApi()?.has("rooms"),
     room: room ? { code: room.room.code, people, busy: "" } : null, boards, daily: today, roomMessage, hand: boss && !left ? hand() : [] });
@@ -197,7 +257,7 @@ async function gather(how: "create" | "quick" | "join", code = "") {
     const r = how === "create" ? await p.rooms.create({ max: 4 }) : how === "quick" ? await p.rooms.quickMatch({ max: 4 }) : await p.rooms.join(code.trim().toUpperCase());
     room = new Online(r, seat); roomMessage = ""; r.setMyData({ look: save().color, levels: save().levels });
     room.onRound = () => { if (view === "story") { story = null; $("story").hidden = true; wipe(1); } session = room!; syncCrew(); void enterNight(); };
-    room.onLobby = () => { if (view === "shop") redraw(); };
+    room.onLobby = () => redraw();
     room.onPeople = (t) => { syncCrew(); if (t && view === "play") hud.note(t, 2); else if (t) roomMessage = `${t}.`; redraw(); };
     room.onEmote = (id, n) => { said.set(id, { n, until: performance.now() + 2200 }); sound.emote(n); };
     room.onClose = (why) => { const was = online(); drop(); roomMessage = `The room closed. ${why ?? ""}`; if (was && view === "play") finish(true); else redraw(); };
@@ -206,6 +266,7 @@ async function gather(how: "create" | "quick" | "join", code = "") {
   redraw();
 }
 async function invite() { try { const i = await room!.room.invite(); roomMessage = i.copied ? "Invite link copied. Send it to a friend." : `Send this link: ${i.link}`; } catch { roomMessage = `Tell them the code: ${room?.room.code}`; } redraw(); }
+const leaveCrew = () => { if (!room) return; room.leave(); drop(); session = new Solo({}); };
 function drop() { room = null; for (const o of others.values()) scene.remove(o.thief.group); others.clear(); said.clear(); }
 function syncCrew() {
   if (!room) return;
@@ -227,14 +288,15 @@ function blow(who: Thief, pos: THREE.Vector3, mine: boolean) {
 }
 const near = (x: number, z: number, r: number) => Math.max(0, 1 - Math.hypot(player.pos.x - x, player.pos.z - z) / r);
 function onEvent(e: GameEvent) {
+  lesson?.event(e, session.me);
   const me = "id" in e && e.id === session.me;
   switch (e.k) {
-    case "warn": sound.warn(e.len); hud.shout("He's waking up…", "warn", e.len); break;
+    case "warn": if (!lesson && !save().told.includes("freeze")) { save().told.push("freeze"); hud.note("Let go of everything before his eye opens!", e.len + 1); } sound.warn(e.len); hud.shout("He's waking up…", "warn", e.len); break;
     case "open": sound.open(); hud.shout(e.sheep ? "RUN! He sees the sheep" : "FREEZE!", e.sheep ? "trick" : "open", 1.3); shake = Math.max(shake, 0.5); break;
     case "close": sound.close(); if (world.mode !== "endless" && world.wakes > 0 && world.wakes <= 5 && !save().told.includes("lighter")) { save().told.push("lighter"); hud.note("Each time he wakes, he sleeps lighter: everything gets louder. Watch the z's.", 5); } break;
     case "caught": {
       if (!me) { const o = others.get(e.id); if (o) { o.out = 9; o.flown = 0; blow(o.thief, o.thief.joints[1], false); } break; }
-      if (e.safe) { hud.note("He saw that! Next time, let go of everything.", 3.5); break; }
+      if (e.safe) { hud.note("Caught! In a real night he blows you away and takes the loot back.", 3.5); break; }
       outT = perks.back; player.hooked = null; blow(thief, player.pos, true); hud.note(e.lost ? "Blown away! Your loot is back on the giant." : "Blown away!"); break;
     }
     case "dodge": if (me) { sound.dodge(); hud.shout("Phew!", "trick", 0.9); hud.note(e.left ? `He blinked. ${e.left} more ${e.left === 1 ? "chance" : "chances"}.` : "He blinked. That was your last chance.", 2.4); fx.burst(player.pos, 24, 0x8fe0ff, 3, undefined, 1, 2); } break;
@@ -244,7 +306,7 @@ function onEvent(e: GameEvent) {
       if (e.curio >= 0) { sound.curio(); hud.note(`${CURIOS[e.curio].name}! Get it home for your shelf.`, 3); } else if (e.gold) { sound.gold(); hud.shout("Golden!", "good", 1); } else sound.pick(e.count);
       shake = Math.max(shake, 0.12);
       if (e.type === "crown") { hud.shout("THE CROWN!", "good", 1.6); sound.gold(); hud.note("Get it to the burrow. Everything depends on it.", 4); }
-      else if (!save().told.includes("home")) { save().told.push("home"); hud.note("Carry it to the glowing burrow. More loot at once pays more.", 4.5); }
+      else if (!lesson && !save().told.includes("home")) { save().told.push("home"); hud.note("Carry it to the glowing burrow. More loot at once pays more.", 4.5); }
       break;
     }
     case "sell": {
@@ -348,7 +410,7 @@ function tick() {
     bumped = player.bump;
     if (player.jumped) { jumpQueued = false; sound.jump(); if (player.mode === "air" && player.airJumped > 0 && has(save().levels, "double", 5)) fx.cloud(_v.copy(player.pos).setY(player.pos.y - 0.4), 9, 0xffffff, 0.4); }
     if (player.landed > 5) { sound.land(perks.landing * Math.min(1, player.landed / 20)); shake = Math.max(shake, Math.min(0.5, player.landed / 40)); fx.cloud(_v.copy(player.pos).setY(player.pos.y - 0.3), 5, 0xd9cdb4, 0.3); }
-    if (player.mode !== "air") { stride += player.vel.length() * STEP; if (stride > 1.35) { stride = 0; sound.step((player.sneaking ? 0 : player.running ? 1 : 0.4) * perks.steps); } }
+    if (player.mode !== "air") { stride += player.vel.length() * STEP; if (stride > 1.35) { stride = 0; sound.step((player.sneaking ? 0 : player.running ? 1 : 0.4) * perks.steps, player.riding); } }
     if ((puff += STEP) > 0.07) { puff = 0; const p = _v.copy(player.pos).setY(player.pos.y - 0.35); if (player.running && player.mode === "walk" && has(save().levels, "feet", 15)) fx.cloud(p, 1, 0xd9cdb4, 0.28); if (has(save().levels, "touch", 10) && player.vel.lengthSq() > 4) fx.burst(p, 1, 0xffd76a, 0.5, undefined, 0.9, 1, 0.13); }
     // The sneeze takes everybody who is not holding on.
     if (sneezeT > 0) { sneezeT -= STEP; if (player.riding && player.moving && !player.sneaking) { player.fling(_v.set((player.pos.x < 0 ? -1 : 1) * 6, 8, 11), 0.8); sneezeT = 0; hud.note("He sneezed you off! Stand still and hold on next time.", 2.8); } }
@@ -380,6 +442,12 @@ function tick() {
     if (omenAt > 0 && world.time > omenAt && world.eye === "sleep" && !world.quirk.on) { omenAt = -1; omen = 9; sound.omen(); shake = Math.max(shake, 0.55); if (!save().told.includes("omen")) { save().told.push("omen"); hud.note("What was THAT? It came from behind the hills...", 4); } }
   }
   events.forEach(onEvent); bank();
+  if (lesson) {
+    const was = lesson.done, i = lessonTarget();
+    if (lesson.update(STEP, { yaw, speed: player.moving ? player.vel.length() : 0, sneaking: player.sneaking, height: player.riding || player.mode === "climb" ? player.pos.y : 0, toLoot: i < 0 ? 99 : stage.posOf(i).distanceTo(player.pos) }, world)) { sound.milestone(); fx.burst(_v.copy(player.pos).setY(player.pos.y + 1), 18, 0x8fe0c0, 3.4, new THREE.Vector3(0, 6, 0), 1, 10, 0.2); if (lesson.done) { if (online()) room!.learnt(); sound.fanfare(); hud.shout("Well done!", "good", 2); } }
+    if (lesson.wake) { if (online()) room!.practice(); else world.tutorialAt = world.time; }
+    teach(); if (was && !online() && (learnt += STEP) > 2.4) { graduate(false); return; }
+  }
   if (world.over) finish();
 }
 
@@ -397,7 +465,7 @@ function drawMarks() {
   const mine = carriedBy(world, session.me), lv = save().levels;
   if (world.cookie?.there) mark("cookie", "curio", "Dream cookie", stage.posOf(world.cookie.spot), 1.6, true);
   if (mine.length) mark("home", "home", "Burrow", LAIR, 3.4, true);
-  if (tutorial && world.loot[0].state === "there" && !mine.length && !sold) mark("first", "best", "Steal me", stage.posOf(0), 1.3, true);
+  if (lesson) lessonMark();
   if (has(lv, "appraiser", 10) && !mine.some((l) => LOOT[l.type].heavy)) { let b = null as null | World["loot"][0]; for (const l of world.loot) if (l.state === "there" && l.type !== "curio" && canTake(world, session.me, l.id) && (!b || valueOf(world, l) > valueOf(world, b))) b = l; if (b) mark("best", "best", b.gold ? `Golden ${LOOT[b.type].name}` : LOOT[b.type].name, stage.posOf(b.id), 1.4, false); }
   for (const l of world.loot) { if (l.state !== "there") continue; if (l.type === "crown") mark("crown", "home", "The crown", stage.posOf(l.id), 4, false); if (l.curio >= 0 && has(lv, "collector", 10)) mark(`c${l.id}`, "curio", "Curio", stage.posOf(l.id), 1.4, false); }
   if (world.dog && world.dog.alert > 0.2) mark("dog", "emote", world.dog.alert > 0.8 ? "!" : "?", _v.set(world.dog.x, 0, world.dog.z), 3.4, false);
@@ -454,7 +522,7 @@ function drawNight(dt: number, t: number) {
   if (world.loot[30].state === "gone" && world.mode === "night" && save().crowns <= world.giant && !world.crown && stage.posOf(30).distanceTo(player.pos) < 6) locked = `The crown is stuck. It comes loose after ${ECONOMY.crownLevels - giantLevels(save().levels, world.giant + 1)} more levels of his gear.`;
   const peek = world.peek, lit = !!peek && world.eye === "sleep" && !world.quirk.hush && Math.hypot(peek.x - at.x, peek.z - at.z) < QUIRK.peek.radius && outT <= 0;
   hud.update(dt, { world, me: session.me, perks, rate: rate(), target: world.eye === "open" || outT > 0 ? null : target, locked, hook: hooks.length < perks.hookShots ? 0 : Math.min(...hooks) - clock, calm: settings.calm, team, lit, showTools: true });
-  const asleep = world.eye === "sleep"; sound.update(dt, world.breath, asleep, world.eye === "open", world.noise); sound.tune(world.breath, asleep && started, world.noise, world.giant, load.items.length > 0, world.dream > 0);
+  const asleep = world.eye === "sleep"; sound.update(dt, world.breath, asleep, world.eye === "open", world.noise, near(stage.mouth.x, stage.mouth.z, 46)); sound.tune(world.breath, asleep && started, world.noise, world.giant, load.items.length > 0, world.dream > 0);
 }
 let breath = 0;
 function drawBurrow(dt: number, t: number) {
@@ -468,6 +536,17 @@ function drawBurrow(dt: number, t: number) {
   if (tall) camera.setViewOffset(w, h, 0, Math.round(panel.height / 2), w, h); else camera.setViewOffset(w, h, Math.round(panel.width / 2), 0, w, h);
   rattle(dt, t, 0); aimMoon(LAIR, 22); stage.drawFace(SLEEPING, dt, t, at, 0); sound.update(dt, breath, true, false, 0); sound.tune(breath, true, 0, save().giant - 1, false);
 }
+/** The title picture: all of him asleep, and one small thief on the way out with a full bag. */
+function drawMenu(dt: number, t: number) {
+  breath = (breath + dt / 5) % 1; setPose({ breath: breathCurve(breath), roll: 0, legL: 0, legR: 0, shudder: 0 }); followHead();
+  at.copy(MENU.thief); at.y = groundHeight(at.x, at.z) + 0.45; player.facing = MENU.turn; player.mode = "walk"; player.normal.set(0, 1, 0); player.vel.set(0, 0, 0); player.sneaking = true; player.running = player.gliding = false; player.landed = 0;
+  thief.pose(player, at, dt, false, false, 0); thief.draw(7, dt); for (const o of others.values()) o.thief.group.visible = false;
+  drawCamp(t, dt); mood.value *= Math.exp(-dt * 3); stage.drawCookie(SLEEPING, dt, t); drawCharm(t, dt, breathCurve(breath), 1); stage.drawRats(dt, t, { n: 0, at, dir: 0, speed: 0 }); stage.drawRope(null, null, false); stage.drawOmen(0, t);
+  const w = innerWidth, h = innerHeight, tall = h > w;
+  camera.position.copy(tall ? MENU.tallFrom : MENU.from); camera.position.x += Math.sin(t * 0.16) * 0.7; camera.position.y += Math.sin(t * 0.11) * 0.3; camera.lookAt(tall ? MENU.tallTo : MENU.to);
+  rattle(dt, t, 0); aimMoon(_v.copy(at), 40); stage.drawFace(SLEEPING, dt, t, at, 0); sound.update(dt, breath, true, false, 0); sound.tune(breath, true, 0, shown.giant, false);
+}
+const MENU = { thief: new THREE.Vector3(17, 0, 24), turn: 0.6, from: new THREE.Vector3(20, 4.5, 33), to: new THREE.Vector3(4, 7, 0), tallFrom: new THREE.Vector3(22, 6, 38), tallTo: new THREE.Vector3(6, 4, 0) };
 const shopLook = new THREE.Vector3(), SLEEPING = new Solo({}).world;
 
 function frame(now: number) {
@@ -486,7 +565,7 @@ function frame(now: number) {
     } else if (now - pausedAt > 300 && input.hit("Escape", "KeyP")) setPaused(false);
     if (!stop && !ended) { acc += dt; while (acc >= STEP) { acc -= STEP; tick(); if (ended || view !== "play") { acc = 0; break; } } if (!input.down("Space")) jumpQueued = false; }
     if (!stop) { clock += dt; time.value = clock; fx.update(dt); if (view === "play") drawNight(dt, clock); }
-  } else { clock += dt; time.value = clock; fx.update(dt); drawBurrow(dt, clock); if (room?.lobby.starts) redraw(); }
+  } else { clock += dt; time.value = clock; fx.update(dt); if (view === "menu") drawMenu(dt, clock); else drawBurrow(dt, clock); if (room?.lobby.starts) redraw(); }
   lampLight.intensity = 13 + Math.sin(clock * 9) * 2 + Math.sin(clock * 23) * 1.5;
   input.endFrame(); if (import.meta.env.DEV) { const o = (window as unknown as { game: { view0?: { from: [number, number, number]; to: [number, number, number]; fov: number } } }).game.view0; if (o) { camera.position.set(...o.from); camera.lookAt(...o.to); camera.fov = o.fov; camera.updateProjectionMatrix(); } } present(renderer, scene, camera);
 }
@@ -496,15 +575,39 @@ const field = (id: string) => $(id) as HTMLInputElement;
 function setPaused(on: boolean) {
   if (view !== "play" || ended || paused === on) return;
   paused = on; pausedAt = performance.now(); $("pause").hidden = !on; input.release(); if (!online()) sound.mute(on);
-  $("home").textContent = online() ? "Leave the crew and go home" : "Go home with what is sold";
+  $("pTitle").textContent = "Shhh. Paused."; $("resume").textContent = "Keep stealing"; $("home").hidden = false;
+  $("home").textContent = lesson && (!online() || room!.room.isHost) ? "Skip the tutorial" : online() ? "Leave the crew and go home" : "Go home with what is sold";
   if (on) { document.exitPointerLock?.(); $("resume").focus(); } else { (document.activeElement as HTMLElement | null)?.blur(); void input.lock(); }
 }
 field("sVol").value = String(settings.volume); field("sSens").value = String(settings.sensitivity); field("sShake").checked = settings.shake; field("sMusic").checked = settings.music; field("sCalm").checked = settings.calm;
-field("sVol").oninput = () => { settings.volume = +field("sVol").value; sound.volume = settings.volume; if (online()) sound.setVolume(settings.volume); saveSettings(settings); };
+field("sVol").oninput = () => { settings.volume = +field("sVol").value; sound.volume = settings.volume; if (online() || view === "menu") sound.setVolume(settings.volume); saveSettings(settings); };
 field("sSens").oninput = () => { settings.sensitivity = +field("sSens").value; saveSettings(settings); };
 for (const [id, k] of [["sShake", "shake"], ["sMusic", "music"], ["sCalm", "calm"]] as const) field(id).onchange = () => { settings[k] = field(id).checked; sound.musicOn = settings.music; saveSettings(settings); };
-$("resume").onclick = () => setPaused(false); $("tpause").onclick = () => setPaused(true);
-$("home").onclick = () => { $("pause").hidden = true; paused = false; sound.mute(false); if (online()) { room!.leave(); drop(); } world.over = true; finish(true); };
+/** The same card as the pause, opened from the title. */
+function settingsOpen(on: boolean) { $("pTitle").textContent = "Settings"; $("resume").textContent = "Done"; $("home").hidden = true; $("pause").hidden = !on; $(on ? "resume" : "mSettings").focus(); }
+$("resume").onclick = () => (view === "menu" ? settingsOpen(false) : setPaused(false));
+$("mPlay").onclick = () => { sound.click(); if (save().rounds === 0) void start(0, "night"); else { tab = "gear"; openShop(); } };
+$("mFriends").onclick = () => { sound.click(); crewOpen = true; drawCrew(); if (patchApi()?.has("rooms")) void gather("create"); };
+$("mCrew").onclick = async (e) => {
+  const m = (e.target as HTMLElement).closest("button")?.dataset.m; if (!m) return; e.preventDefault(); sound.click();
+  if (m === "create") void gather("create"); else if (m === "invite") void invite();
+  else if (m === "join") { const c = ($("mCode") as HTMLInputElement).value; if (c.trim().length < 4) { roomMessage = "Type the code your friend sees."; drawCrew(); return; } leaveCrew(); await gather("join", c); }
+  else if (m === "back") { leaveCrew(); crewOpen = false; roomMessage = ""; drawCrew(); $("mFriends").focus(); }
+  else if (m === "go") { if (save().rounds === 0) void start(0, "night"); else { tab = "gear"; openShop(); } }
+};
+$("mCrew").addEventListener("submit", (e) => e.preventDefault());
+$("mLearn").onclick = () => { sound.click(); void start(0, "night", "", true); };
+$("mSettings").onclick = () => { sound.click(); settingsOpen(true); };
+$("toMenu").onclick = () => { sound.click(); openMenu(); };
+addEventListener("keydown", (e) => {
+  if (view === "shop" && e.code === "Escape" && !room && performance.now() - shopAt > 350) { openMenu(); return; }
+  if (view !== "menu") return;
+  if (!$("pause").hidden) { if (e.code === "Escape") settingsOpen(false); return; }
+  if (crewOpen) return;
+  const step = { ArrowDown: 1, ArrowUp: -1, KeyS: 1, KeyW: -1 }[e.code]; if (!step) return;
+  const all = [...$("menu").querySelectorAll("button")], i = all.indexOf(document.activeElement as HTMLButtonElement); all[i < 0 ? 0 : (i + step + all.length) % all.length].focus(); e.preventDefault();
+}); $("tpause").onclick = () => setPaused(true);
+$("home").onclick = () => { $("pause").hidden = true; paused = false; sound.mute(false); if (lesson && online() && room!.room.isHost) { room!.learnt(true); return; } if (online()) { room!.leave(); drop(); } world.over = true; finish(true); };
 $("skip").onclick = () => story?.skip();
 $("say").onclick = () => { $("emotes").hidden = !$("emotes").hidden; };
 $("emotes").innerHTML = EMOTES.map((e, i) => `<button data-e="${i}">${e}</button>`).join(""); $("emotes").onclick = (e) => { const n = (e.target as HTMLElement).dataset.e; if (n) emote(+n); };
@@ -523,7 +626,7 @@ $("page").onclick = (e) => {
   else if (b.dataset.do === "create" || b.dataset.do === "quick") void gather(b.dataset.do);
   else if (b.dataset.do === "join") void gather("join", field("codeIn").value);
   else if (b.dataset.do === "invite") void invite();
-  else if (b.dataset.do === "leave") { room?.leave(); drop(); session = new Solo({}); roomMessage = ""; redraw(); }
+  else if (b.dataset.do === "leave") { leaveCrew(); roomMessage = ""; redraw(); }
   else if (b.dataset.do === "signin") void patchApi()?.signIn({ reason: "Keep your burrow on every device" }).then(async (p) => { if (p) { signedIn = true; await keeper.load(); pick = save().giant - 1; repaint(); openShop(); } }).catch(() => { /* closed */ });
 };
 $("page").addEventListener("keydown", (e) => { if (e.code === "Enter" && e.target === document.getElementById("codeIn")) void gather("join", field("codeIn").value); });
@@ -544,7 +647,7 @@ if (import.meta.env.DEV) {
   Object.assign(window, { game: {
     get world() { return world; }, get view() { return view; }, get save() { return save(); }, get out() { return outT; }, get paused() { return paused; }, get yaw() { return yaw; }, get room() { return room; }, get perks() { return perks; }, get loading() { return loading; }, get reports() { return reports; },
     player, thief, camera, renderer, scene, others, get rung() { return rungNow(); }, keepUp, stage, campAt, sdf: worldSdf, upgrades: UPGRADES, get loot() { return stage.pieces; }, look(y: number, p: number) { yaw = y; pitch = p; }, put(x: number, y: number, z: number) { player.pos.set(x, y, z); player.prev.copy(player.pos); player.vel.set(0, 0, 0); player.mode = "air"; player.riding = false; },
-    set(o: object) { Object.assign(save(), o); keeper.keep(); pick = save().giant - 1; openShop(); }, start, buy, openShop, redraw, NOISE, TEAM_REACH, headToWorld, groundHeight,
+    set(o: object) { Object.assign(save(), o); keeper.keep(); pick = save().giant - 1; openShop(); }, start, buy, openShop, openMenu, MENU, get lesson() { return lesson; }, redraw, NOISE, TEAM_REACH, headToWorld, groundHeight,
   } });
 }
 
@@ -559,8 +662,8 @@ async function boot() {
   if (rats && hours > 0.15) { const c = hours * ECONOMY.offlinePerHour * ECONOMY.firstRound * rate() * (0.4 + rats * 0.03); s.coins += c; tally = `<h1>Welcome back</h1><p>Your rats found ${short(c)} coins while you were away.</p>`; keeper.keep(); }
   let code: string | null = null; try { code = (await p?.getLaunch())?.room ?? null; } catch { /* no invitation */ }
   view = "shop";
-  if (code) { openShop(); await gather("join", code); tab = room ? "gear" : "friends"; if (!room || session !== room) redraw(); }
-  else if (s.rounds === 0) await start(0, "night"); else openShop();
+  if (code) { if (s.rounds === 0) { openMenu(); crewOpen = true; } else openShop(); await gather("join", code); tab = room ? "gear" : "friends"; if (!room || session !== room) redraw(); }
+  else openMenu();
   await warm(renderer, scene, camera); last = performance.now(); requestAnimationFrame(frame);
   requestAnimationFrame(() => requestAnimationFrame(() => { $("loading").classList.add("done"); setTimeout(() => $("loading").remove(), 500); }));
 }
