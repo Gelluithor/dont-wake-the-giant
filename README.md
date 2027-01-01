@@ -1,6 +1,6 @@
 # Don't Wake the Giant
 
-Tiny thieves rob an enormous sleeping giant. A browser game for 1-4 players, made for patch.gg.
+Tiny thieves rob an enormous sleeping giant. A browser game for 1-4 players, made for patch.gg. [Play it](https://patch.gg/play/gelluithor/dont-wake-the-giant).
 
 ![Four tiny thieves on a giant whose eye has just opened](store/cover.png)
 
@@ -32,3 +32,7 @@ Three.js, TypeScript and Vite. Every model, texture and sound in the game is mad
 - `src/body.ts` the giants as distance functions: meshes (`tools/bake.ts`) and collisions both come from them
 - `src/paint.ts` the painted look: brush strokes, ink lines, glow
 - F8 and F9 give coins and the next giant in the dev build only
+
+## License
+
+Copyright (C) 2027 Gelluithor. The game is free software under the [GNU General Public License, version 3](LICENSE). three.js and the two fonts keep their own licenses, listed in [CREDITS.md](CREDITS.md).
