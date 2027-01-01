@@ -11,7 +11,7 @@ Climb him, grab something shiny, carry it to your burrow, buy better gear, come 
 | ![FREEZE!](store/shots/2-freeze.jpg) | ![Two players](store/shots/3-crew.jpg) |
 | ![Strider in the snow](store/shots/4-strider.jpg) | ![The burrow](store/shots/7-burrow.jpg) |
 
-Three.js, TypeScript and Vite. Every model, texture and sound is made in code; see [CREDITS.md](CREDITS.md).
+Three.js, TypeScript and Vite. Every model, texture and sound in the game is made in code; see [CREDITS.md](CREDITS.md).
 
     npm install
     npm run dev                # http://localhost:5180
