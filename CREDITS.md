@@ -1,5 +1,8 @@
 # Credits
 
-All models, animation and sound are made by this project's own code. No asset files are used.
+All models, textures, animation, music and sound are made by this project's own code. No asset files from elsewhere are used except the fonts.
 
 - [three.js](https://threejs.org), MIT License, (c) three.js authors
+- [Lilita One](https://fonts.google.com/specimen/Lilita+One) by Juan Montoreano, SIL Open Font License 1.1
+- [Baloo 2](https://fonts.google.com/specimen/Baloo+2) by Ek Type, SIL Open Font License 1.1
+- [meshoptimizer](https://github.com/zeux/meshoptimizer), MIT License, (c) Arseny Kapoulkine; used only to prepare the giants' meshes

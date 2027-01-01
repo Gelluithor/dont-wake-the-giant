@@ -1,6 +1,6 @@
 {
   "name": "dont-wake-the-giant",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Tiny thieves rob an enormous sleeping giant. A co-op incremental heist for 1-4 players.",

@@ -542,7 +542,7 @@ if (import.meta.env.DEV) {
   });
   Object.assign(window, { game: {
     get world() { return world; }, get view() { return view; }, get save() { return save(); }, get out() { return outT; }, get paused() { return paused; }, get yaw() { return yaw; }, get room() { return room; }, get perks() { return perks; }, get loading() { return loading; }, get reports() { return reports; },
-    player, thief, camera, renderer, scene, others, stage, campAt, upgrades: UPGRADES, get loot() { return stage.pieces; }, look(y: number, p: number) { yaw = y; pitch = p; }, put(x: number, y: number, z: number) { player.pos.set(x, y, z); player.prev.copy(player.pos); player.vel.set(0, 0, 0); player.mode = "air"; player.riding = false; },
+    player, thief, camera, renderer, scene, others, stage, campAt, sdf: worldSdf, upgrades: UPGRADES, get loot() { return stage.pieces; }, look(y: number, p: number) { yaw = y; pitch = p; }, put(x: number, y: number, z: number) { player.pos.set(x, y, z); player.prev.copy(player.pos); player.vel.set(0, 0, 0); player.mode = "air"; player.riding = false; },
     set(o: object) { Object.assign(save(), o); keeper.keep(); pick = save().giant - 1; openShop(); }, start, buy, openShop, redraw, NOISE, TEAM_REACH, headToWorld, groundHeight,
   } });
 }

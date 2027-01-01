@@ -1,0 +1,4 @@
+[
+  { "key": "daily", "name": "Daily giant", "period": "day", "writes": "players", "min": 0, "max": 1000000 },
+  { "key": "endless", "name": "Endless raid", "writes": "players", "min": 0, "max": 100000000 }
+]

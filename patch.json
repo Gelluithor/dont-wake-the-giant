@@ -1,6 +1,6 @@
 {
   "project": "gelluithor/dont-wake-the-giant",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "channel": "private",
   "files": "dist",
   "recipe": {
