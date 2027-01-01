@@ -174,7 +174,8 @@ function startBlow() {
     fx.burst(_v.copy(mouth).lerp(player.pos, k), 1, 0xdfe8ff, 2.5, new THREE.Vector3(dir.x * 26, 4, dir.z * 26), 0.9, 0);
   }
 }
-const _v = new THREE.Vector3();
+const _v = new THREE.Vector3(), _look = new THREE.Vector3();
+const MAX_ROLL = 0.42;
 
 function onEvent(e: GameEvent) {
   switch (e.k) {
@@ -273,7 +274,11 @@ function drawEyes(dt: number, t: number) {
     e.open += (want - e.open) * (1 - Math.exp(-dt * (eye === "open" ? 22 : 9)));
     e.upper.rotation.x = Math.PI * 0.46 - e.open * Math.PI * 0.78 + trembling;
     e.lower.rotation.x = Math.PI * (0.86 + e.open * 0.38);
-    e.ball.lookAt(gaze);
+    // The pupil follows, but never rolls out of sight behind the lids.
+    _look.subVectors(gaze, e.g.position).normalize();
+    const off = _look.angleTo(HEAD_FWD);
+    if (off > MAX_ROLL) _look.lerpVectors(HEAD_FWD, _look, Math.sin(MAX_ROLL) / Math.max(0.3, Math.sin(Math.min(off, Math.PI / 2)))).normalize();
+    e.ball.lookAt(_look.add(e.g.position));
   });
   const o = eyes[0].open > 0.4 ? eyes[0].open : 0;
   const from = eyes[0].g.position;
