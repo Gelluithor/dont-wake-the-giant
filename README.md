@@ -2,7 +2,16 @@
 
 Tiny thieves rob an enormous sleeping giant. A browser game for 1-4 players, made for patch.gg.
 
-![Four frozen thieves on a giant whose eye has just opened](store/cover.png)
+![Four tiny thieves on a giant whose eye has just opened](store/cover.png)
+
+Climb him, grab something shiny, carry it to your burrow, buy better gear, come back for something bigger. Move while he snores. When he opens his eye, freeze.
+
+| | |
+| --- | --- |
+| ![FREEZE!](store/shots/2-freeze.jpg) | ![Two players](store/shots/3-crew.jpg) |
+| ![Strider in the snow](store/shots/4-strider.jpg) | ![The burrow](store/shots/7-burrow.jpg) |
+
+Three.js, TypeScript and Vite. Every model, texture and sound is made in code; see [CREDITS.md](CREDITS.md).
 
     npm install
     npm run dev                # http://localhost:5180
@@ -14,6 +23,7 @@ Tiny thieves rob an enormous sleeping giant. A browser game for 1-4 players, mad
     node test/marathon.mjs 4   # nights in a row from an empty save, played with real keys
     node test/slow.mjs 4 <url> # start and frames on a slowed processor; node test/sound.mjs measures loudness
     node tools/progress.ts 3 8 careless   # pay with the gear a player has by then; node tools/fit.ts refits the late giants
+    node test/cover.mjs        # the covers, from store/key-art.png; node test/gallery.mjs takes the store pictures
     node tools/measure.ts 0 10 light                            # what the bot earns on a giant, by card
 
 - `shared/config.ts`, `shared/economy.ts` every number that shapes the game

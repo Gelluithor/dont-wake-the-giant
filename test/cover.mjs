@@ -1,26 +1,33 @@
-// The cover, made of real frames of the running game: node test/cover.mjs [WxH] [out] [cam x,y,z] [look x,y,z] [fov]
+// The covers, from store/key-art.png: small repairs, 2560x1440, and a tall poster with the title set again. node test/cover.mjs
 import { chromium } from "playwright";
-import { mkdirSync } from "node:fs";
-const [size = "2560x1440", out = "store/cover.png", from = "7.5,15.8,1.5", to = "1.5,18.2,-22", fov = "44", title = "wide", spots = "[[0.44,0.25,0.2,1.2,1],[0.6,0.76,-0.2,1.7],[0.655,0.5,0.3,1.3],[0.775,0.86,-0.5,1.5,1]]"] = process.argv.slice(2), [W, H] = size.split("x").map(Number);
-const b = await chromium.launch({ args: ["--use-angle=metal", "--mute-audio"] }), p = await b.newPage({ viewport: { width: W / 2, height: H / 2 }, deviceScaleFactor: 2 }); p.setDefaultTimeout(25000);
-p.on("pageerror", (e) => console.log("ERR", e.stack.slice(0, 500)));
-await p.goto("http://localhost:5180/"); await p.waitForFunction(() => window.game && window.game.view !== "load" && !document.getElementById("loading"));
-await p.evaluate(async ([from, to, fov]) => {
-  const g = window.game; g.set({ rounds: 9, giant: 1, crowns: 0, levels: {} }); await g.start(0, "night", ""); g.put(1, 15, -8.5);
-  g.view0 = { from: from.split(",").map(Number), to: to.split(",").map(Number), fov: +fov };
-}, [from, to, fov]);
-await p.keyboard.press("KeyW", { delay: 30 }); await p.waitForTimeout(900); await p.evaluate(() => { game.world.extras = false; game.world.noise = 100; }); await p.waitForFunction(() => game.world.eye === "open"); await p.evaluate(() => { game.world.eyeLen = 99; }); await p.waitForTimeout(900);
-console.log(await p.evaluate((spots) => {
-  const g = window.game, P = g.player.pos, me = g.thief.group, tint = (o, c) => o.traverse((m) => { if (!m.isMesh || !m.material.color) return; const h = {}; m.material.color.getHSL(h); if (h.s > 0.55 && h.h < 0.06 && h.l > 0.2 && h.l < 0.75) { m.material = m.material.clone(); m.material.color.set(c); } });
-  const ground = (x, z) => { let y = 30; for (let i = 0; i < 500; i++) { const d = g.sdf(x, y, z); if (d < 0.02) break; y -= Math.max(0.01, d * 0.6); } return y; };
-  const rows = [], V = P.constructor, up = new V(0, 1, 0), at = JSON.parse(spots), y0 = P.y - 0.5;
-  g.stage.pieces.forEach((q) => { q.pillar.scale.setScalar(0); q.star.scale.setScalar(0); });
-  g.scene.traverse((m) => { if (m.isMesh && m.geometry.type === "ConeGeometry" && m.material.transparent && m.material.opacity < 0.2) m.visible = false; });
-  const cam = g.camera; cam.updateMatrixWorld();
-  at.forEach(([u, v, twist, k, top], n) => { const ray = new V(u * 2 - 1, 1 - v * 2, 0.5).unproject(cam).sub(cam.position).normalize(), h = cam.position.clone(); for (let i = 0; i < 600; i++) { const d = g.sdf(h.x, h.y, h.z); if (d < 0.03) break; h.addScaledVector(ray, Math.max(0.02, d * 0.7)); } const x = h.x, z = h.z, turn = Math.atan2(cam.position.x - x, cam.position.z - z) + twist - g.player.facing; const o = n ? me.clone(true) : me.clone(true); tint(o, [0xe2572f, 0x2fa08f, 0xe0b02a, 0x8a5fd0][n]); const y = top ? ground(x, z) : h.y + 0.15, c = new V(P.x, y0, P.z).applyAxisAngle(up, turn).multiplyScalar(k); o.rotation.y = turn; o.scale.setScalar(k); o.position.set(x - c.x, y - c.y, z - c.z); g.scene.add(o); rows.push([x, +y.toFixed(1), z]); }); me.visible = false;
-  return JSON.stringify({ facing: g.player.facing, rows, eye: g.headToWorld(0, 0, 8)?.toArray?.() });
-}, spots));
-await p.evaluate(async () => { const all = []; game.scene.traverse((o) => { if (o.type === "Group" && o.position.distanceTo(game.camera.position) < 22) all.push([o, o.position.clone()]); }); await new Promise((r) => setTimeout(r, 300)); for (const [o, q] of all) if (o !== game.thief.group && o.position.distanceTo(q) > 0.15 && o.children.length) o.scale.setScalar(0.0001); });
-await p.addStyleTag({ content: `#hud,#vignette,#flash,#touch{display:none!important} #t{position:fixed;${title === "wide" ? "left:4%;bottom:5%;font-size:15.5vh;text-align:left" : "left:0;right:0;bottom:5%;font-size:14.5vw;text-align:center"};font-family:"Lilita One";font-weight:400;line-height:.9;color:#fff3d0;text-shadow:0 .035em 0 #a3331f,0 .07em 0 #6a1d1a,0 .1em .25em #1a0d2a;-webkit-text-stroke:.012em #6a1d1a;transform:rotate(-2deg)}` });
-await p.evaluate(() => { const t = document.createElement("div"); t.id = "t"; t.innerHTML = "Don't Wake<br>the Giant"; document.body.append(t); }); await p.waitForTimeout(500);
-mkdirSync("store", { recursive: true }); await p.screenshot({ path: out }); await b.close();
+import { readFileSync, writeFileSync } from "node:fs";
+const b = await chromium.launch(), p = await b.newPage(); p.on("pageerror", (e) => console.log("ERR", e.message));
+await p.goto("http://localhost:5180/"); await p.evaluate(() => document.fonts.load("100px 'Lilita One'"));
+const out = await p.evaluate(async (url) => {
+  const img = new Image(); img.src = url; await img.decode();
+  const make = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high"; return [c, x]; };
+  const [art, a] = make(img.width, img.height); a.drawImage(img, 0, 0);
+  const d = a.getImageData(0, 0, art.width, art.height), px = d.data, at = (x, y) => (y * art.width + x) * 4;
+  // a stray stick in the purple one's hand: each row gets the cloth on its two sides back
+  for (let y = 718; y < 757; y++) { const tip = y < 729, x0 = tip ? 1432 : 1430, x1 = tip ? 1445 : 1450, edge = 1434 + (y - 716) * 0.11; for (let x = x0 + 1; x < x1; x++) for (let k = 0; k < 3; k++) { const t = tip ? (x - x0) / (x1 - x0) : Math.max(0, Math.min(1, (x - edge) / 2)); px[at(x, y) + k] = px[at(x0, y) + k] * (1 - t) + px[at(x1, y) + k] * t; } }
+  // the teal one's cheek blushes like everyone else's
+  for (let y = 562; y < 584; y++) for (let x = 1114; x < 1140; x++) { const i = at(x, y), e = ((x - 1126) / 8.5) ** 2 + ((y - 573) / 6.5) ** 2; if (e < 1 && px[i] < px[i + 1] + 25) { const m = (px[i] + px[i + 1] + px[i + 2]) / 3 / 120; px[i] = Math.min(255, 238 * m); px[i + 1] = 118 * m; px[i + 2] = 104 * m; } }
+  a.putImageData(d, 0, 0);
+  const crisp = (c, x, amount) => { const [s, q] = make(c.width, c.height); q.filter = "blur(2.2px)"; q.drawImage(c, 0, 0); const A = x.getImageData(0, 0, c.width, c.height), B = q.getImageData(0, 0, c.width, c.height).data, D = A.data; for (let i = 0; i < D.length; i++) if (i % 4 < 3) D[i] = D[i] + (D[i] - B[i]) * amount; x.putImageData(A, 0, 0); };
+  const [wide, w] = make(2560, 1440); w.drawImage(art, 0, 0, art.width, art.width * 9 / 16, 0, 0, 2560, 1440); crisp(wide, w, 0.55);
+  // tall: the old title goes, beard grows over it, and the title is set again below
+  const [patch, q] = make(300, 360); q.translate(300, 0); q.scale(-1, 1); q.drawImage(art, 960, 690, 250, 200, 0, 0, 300, 360); q.setTransform(1, 0, 0, 1, 0, 0); q.globalCompositeOperation = "destination-in"; const fade = q.createLinearGradient(190, 0, 300, 0); fade.addColorStop(0, "#000"); fade.addColorStop(1, "#0000"); q.fillStyle = fade; q.fillRect(0, 0, 300, 360);
+  a.drawImage(patch, 660, 640, 300, 300);
+  a.save(); a.filter = "blur(3px)"; a.fillStyle = "#1a0a14"; a.fillRect(690, 548, 62, 104); a.restore();
+  const [tall, t] = make(1200, 1800), cw = art.height * 2 / 3; t.drawImage(art, 718, 0, cw, art.height, 0, 0, 1200, 1800); crisp(tall, t, 0.55);
+  const shade = t.createLinearGradient(0, 1150, 0, 1800); shade.addColorStop(0, "#3a080000"); shade.addColorStop(1, "#3a0800b0"); t.fillStyle = shade; t.fillRect(0, 1150, 1200, 650);
+  const word = (s, x, y, size, tilt, top, low, under) => {
+    t.save(); t.translate(x, y); t.rotate(tilt); t.font = `${size}px "Lilita One"`; t.lineJoin = "round"; t.textBaseline = "alphabetic";
+    if (under) { t.shadowColor = "#1a0408c0"; t.shadowBlur = 34; t.shadowOffsetY = 16; t.strokeStyle = "#4a0f10"; t.lineWidth = size * 0.2; t.strokeText(s, 0, size * 0.05); t.shadowColor = "transparent"; t.strokeText(s, 0, 0); t.restore(); return; }
+    t.lineWidth = size * 0.035; t.strokeStyle = t.fillStyle = "#d8401c"; t.fillText(s, 0, size * 0.045); t.strokeText(s, 0, size * 0.045);
+    const g = t.createLinearGradient(0, -size * 0.72, 0, 0); g.addColorStop(0, top); g.addColorStop(1, low); t.fillStyle = g; t.fillText(s, 0, 0); t.restore();
+  };
+  for (const under of [true, false]) { word("Don’t", 62, 1248, 255, -0.045, "#fffdf2", "#ffe9bd", under); word("Wake the", 62, 1456, 255, -0.045, "#fffdf2", "#ffe9bd", under); word("Giant", 165, 1752, 360, -0.045, "#ffe23a", "#ffb400", under); }
+  return [wide, tall].map((c) => c.toDataURL("image/png").split(",")[1]);
+}, "data:image/png;base64," + readFileSync("store/key-art.png", "base64"));
+["cover", "cover-tall"].forEach((n, i) => writeFileSync(`store/${n}.png`, Buffer.from(out[i], "base64"))); await b.close();

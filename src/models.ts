@@ -39,7 +39,7 @@ export function lootModel(type: LootType, giant: number, golden = false): G {
   switch (type) {
     case "crumb": put(g, crumb, tone([0xe0a050, 0xd9c070, 0xf0b0a0, 0xf4e6c8, 0xc98a4a, 0xb06a8a][giant]), 0, 0.2); put(g, crumb, tone(0xc98440), 0.42, 0.1, 0.2).scale.setScalar(0.42); break;
     case "button": put(g, buttonShape, tone(bright), 0, 0.03); put(g, ring(0.55, 0.07), tone(bright), 0, 0.2, 0, Math.PI / 2); break;
-    case "coin": put(g, cyl(0.72, 0.72, 0.13, 32), au, 0, 0.1); put(g, ring(0.66, 0.07), au, 0, 0.17, 0, Math.PI / 2); put(g, starShape, au, 0, 0.16); break;
+    case "coin": put(g, cyl(0.72, 0.72, 0.13, 32), au, 0, 0.1); put(g, ring(0.66, 0.07), au, 0, 0.17, 0, Math.PI / 2); put(g, starShape, tone(0xfff0a8), 0, 0.165); break;
     case "earring": put(g, ring(0.5, 0.1), au, 0, 0.55); put(g, ball(0.27), golden ? au : mat(0xfaf2ea, { roughness: 0.15, emissive: 0xfff0e0, emissiveIntensity: 0.25 }), 0, -0.1); break;
     case "ring": put(g, ring(0.68, 0.17), au, 0, 0.72); put(g, cyl(0.3, 0.2, 0.2, 8), au, 0, 1.45); put(g, new THREE.OctahedronGeometry(0.42), tone([0x4fc3e8, 0x6fe08a, 0xff6fae, 0xa8e4ff, 0xe0435a, 0xb06aff][giant]), 0, 1.7).scale.set(1, 0.75, 1); break;
     case "tooth": put(g, lathe([0, 1.15], [0.28, 1.2], [0.5, 1.1], [0.58, 0.85], [0.5, 0.5], [0.42, 0.3], [0, 0.25]), au); for (const x of [-0.2, 0.2]) put(g, cone(0.22, 0.65, 10), au, x, 0.05, 0, Math.PI); break;

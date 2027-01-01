@@ -6,3 +6,5 @@ All models, textures, animation, music and sound are made by this project's own 
 - [Lilita One](https://fonts.google.com/specimen/Lilita+One) by Juan Montoreano, SIL Open Font License 1.1
 - [Baloo 2](https://fonts.google.com/specimen/Baloo+2) by Ek Type, SIL Open Font License 1.1
 - [meshoptimizer](https://github.com/zeux/meshoptimizer), MIT License, (c) Arseny Kapoulkine; used only to prepare the giants' meshes
+
+- Cover (`store/key-art.png`): a picture supplied by the author, based on a frame of the game; `test/cover.mjs` retouches it and sets the tall version.

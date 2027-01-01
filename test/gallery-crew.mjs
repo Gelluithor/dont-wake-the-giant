@@ -1,0 +1,9 @@
+// A picture of two players in one room of Patch's sandbox; needs `pch dev` on dist-dev at port 5191: node test/gallery-crew.mjs
+import { chromium } from "playwright";
+const b = await chromium.launch({ args: ["--use-angle=metal", "--mute-audio"] }), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const open = async (n, room) => { const c = await b.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1.5 }), p = await c.newPage(); p.setDefaultTimeout(20000); p.on("pageerror", (e) => console.log("ERR", e.message)); await p.goto(`http://localhost:5191/?test=${n}${room ? `&room=${room}` : ""}`); await p.waitForFunction(() => window.game && game.view !== "load"); await p.evaluate((n) => { game.set({ rounds: 9 + n, giant: 1, crowns: 0, levels: { fence: 10, bag: 6, boots: 6, feet: 5 } }); game.save.told.push("home", "snore", "lighter", "omen"); }, n); return p; };
+const a = await open(10); await a.click("[data-tab=friends]"); await a.click("[data-do=create]"); await a.waitForFunction(() => game.room); const p = await open(11, await a.evaluate(() => game.room.room.code)); await p.waitForFunction(() => game.room); await a.waitForFunction(() => game.room.room.players.length === 2);
+await a.click("#cards button:nth-child(1):visible, #next:visible"); for (const q of [a, p]) await q.waitForFunction(() => game.view === "play"); await wait(4500);
+const look = (q, at, to, pitch) => q.evaluate(([at, to, pitch]) => { game.put(...at); game.look(Math.atan2(at[0] - to[0], at[2] - to[2]), pitch); }, [at, to, pitch]);
+await look(p, [5, 15, -5], [7, 15, 3], 0.1); await look(a, [7, 14.5, 0], [2, 20, -24], -0.02); await wait(1400); await p.keyboard.press("KeyW", { delay: 120 }); await p.keyboard.press("Digit1"); await wait(500);
+await a.screenshot({ path: "store/shots/3-crew.png" }); await b.close();
